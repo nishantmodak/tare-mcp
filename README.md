@@ -415,7 +415,7 @@ Recommendations:
 
 ## Supported transports
 
-v0.3 supports:
+`tare-mcp` supports:
 
 - stdio MCP servers
 - Streamable HTTP MCP servers
@@ -829,16 +829,14 @@ Env vars:
 
 ## Roadmap
 
-v0.3:
+Completed:
 
+- [x] PR diff/regression mode for JSON reports (`tare-mcp diff`)
+- [x] Threshold flags for token, tool, server, and overlap growth
 - [x] Programmatic API for running agents through `measureTools()`
 - [x] Programmatic JSON reports compatible with `tare-mcp diff`
 - [x] Claude Code hook (`tare-mcp hook`) for OTLP telemetry on session end
-
-v0.2:
-
-- [x] PR diff/regression mode for JSON reports
-- [x] Threshold flags for token, tool, server, and overlap growth
+- [x] Cached Claude connector and plugin MCP config discovery
 
 Next:
 
@@ -855,7 +853,7 @@ Later:
 - [ ] MCP profile generator
 - [ ] `tare-mcp --fix` to generate lean MCP profiles
 
-Dashboards, profile generation, and auto-fix are intentionally not part of v0.3.
+Dashboards, profile generation, and auto-fix are intentionally out of scope for now.
 
 ## License
 

@@ -47,4 +47,18 @@ describe("readHookPayload", () => {
     const result = await promise;
     expect(result.sessionId).toBe("");
   });
+
+  it("returns empty sessionId when stdin stays open past timeoutMs", async () => {
+    const stream = new Readable({ read() {} });
+    const result = await readHookPayload(stream, { timeoutMs: 25 });
+    expect(result.sessionId).toBe("");
+    stream.destroy();
+  });
+
+  it("returns empty sessionId when stdin exceeds maxBytes", async () => {
+    const oversized = JSON.stringify({ session_id: "a".repeat(256) });
+    const stream = Readable.from([oversized]);
+    const result = await readHookPayload(stream, { maxBytes: 64 });
+    expect(result.sessionId).toBe("");
+  });
 });
