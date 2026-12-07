@@ -2,6 +2,21 @@
 
 All notable changes to `tare-mcp` are documented in this file.
 
+## [0.5.0] - 2026-12-06
+
+### Changed
+
+- **Breaking**: Require Node.js `>=22.12.0` (Node 20 reached EOL in April 2026) and target `node22` in builds.
+- Update runtime and dev dependencies (`@modelcontextprotocol/sdk`, `zod`, `commander`, `gpt-tokenizer`, `vitest`, `vite`, `tsup`, `eslint`, `typescript-eslint`, `prettier`, `tsx`, `@types/node`), resolving all known audit advisories.
+- Modernize CI to test on Node 22 and 24 with `typecheck` and `format:check`, and add Dependabot configuration.
+
+### Fixed
+
+- Align `tare-mcp diff` change ordering with the selected tokenizer.
+- Cap buffered `stderr` output in the stdio MCP inspector at 64 KiB while discarding incomplete trailing lines so secret redaction cannot be bypassed across truncation boundaries.
+- Add timeout and payload size safeguards when reading `tare-mcp hook` payloads from stdin.
+- Remove stale `v0.1` wording from the CLI unsupported-transport warning.
+
 ## [0.4.0] - 2026-09-04
 
 ### Added
@@ -21,4 +36,5 @@ All notable changes to `tare-mcp` are documented in this file.
 - Include cached hosted connectors in hook telemetry and encode OTLP `int64` values as decimal strings.
 - Reject malformed and non-positive `TARE_HOOK_BUDGET` values.
 
+[0.5.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.3.0...v0.4.0

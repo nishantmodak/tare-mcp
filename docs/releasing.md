@@ -29,6 +29,8 @@ The workflow uses GitHub OIDC and does not require an `NPM_TOKEN` secret.
    ```bash
    pnpm test
    pnpm run lint
+   pnpm run typecheck
+   pnpm run format:check
    pnpm build
    npm pack --dry-run
    ```
