@@ -7,47 +7,9 @@ import { VERSION } from "../version.js";
 import { resolveHeaderEnv } from "../utils/envInterpolation.js";
 import { collectSecretValues, redactText } from "../utils/redact.js";
 import { formatTimeout, TimeoutError, withTimeout } from "../utils/timeout.js";
+import { listAllTools } from "./mcpTools.js";
 import { createStaticInspection } from "./staticInspector.js";
-import type {
-  InspectorOptions,
-  InspectedServer,
-  McpToolDefinition,
-  NormalizedServer
-} from "./types.js";
-
-type SdkTool = {
-  name: string;
-  description?: string;
-  inputSchema?: unknown;
-  annotations?: unknown;
-  outputSchema?: unknown;
-  _meta?: unknown;
-  metadata?: unknown;
-};
-
-function normalizeTool(tool: SdkTool): McpToolDefinition {
-  return {
-    name: tool.name,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    annotations: tool.annotations,
-    outputSchema: tool.outputSchema,
-    metadata: tool.metadata ?? tool._meta
-  };
-}
-
-async function listAllTools(client: Client): Promise<McpToolDefinition[]> {
-  const tools: McpToolDefinition[] = [];
-  let cursor: string | undefined;
-
-  do {
-    const result = await client.listTools(cursor ? { cursor } : undefined);
-    tools.push(...result.tools.map(normalizeTool));
-    cursor = result.nextCursor;
-  } while (cursor);
-
-  return tools;
-}
+import type { InspectorOptions, InspectedServer, NormalizedServer } from "./types.js";
 
 function errorStatus(error: unknown): number | undefined {
   if (error instanceof StreamableHTTPError) {

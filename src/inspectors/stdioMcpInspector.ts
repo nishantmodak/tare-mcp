@@ -3,50 +3,25 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { VERSION } from "../version.js";
 import { collectSecretValues, isLikelyCredentialError, redactText } from "../utils/redact.js";
 import { formatTimeout, TimeoutError, withTimeout } from "../utils/timeout.js";
+import { listAllTools } from "./mcpTools.js";
 import { createStaticInspection } from "./staticInspector.js";
-import type {
-  InspectorOptions,
-  InspectedServer,
-  McpToolDefinition,
-  NormalizedServer
-} from "./types.js";
+import type { InspectorOptions, InspectedServer, NormalizedServer } from "./types.js";
+
+const MAX_STDERR_CHARS = 64 * 1024;
 
 export function buildServerEnv(server: NormalizedServer): Record<string, string> {
   return { ...(server.env ?? {}) };
 }
 
-type SdkTool = {
-  name: string;
-  description?: string;
-  inputSchema?: unknown;
-  annotations?: unknown;
-  outputSchema?: unknown;
-  _meta?: unknown;
-  metadata?: unknown;
-};
+function finalizeStderr(stderr: string, truncated: boolean): string {
+  if (!truncated) {
+    return stderr;
+  }
 
-function normalizeTool(tool: SdkTool): McpToolDefinition {
-  return {
-    name: tool.name,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    annotations: tool.annotations,
-    outputSchema: tool.outputSchema,
-    metadata: tool.metadata ?? tool._meta
-  };
-}
-
-async function listAllTools(client: Client): Promise<McpToolDefinition[]> {
-  const tools: McpToolDefinition[] = [];
-  let cursor: string | undefined;
-
-  do {
-    const result = await client.listTools(cursor ? { cursor } : undefined);
-    tools.push(...result.tools.map(normalizeTool));
-    cursor = result.nextCursor;
-  } while (cursor);
-
-  return tools;
+  // Discard the incomplete final line so truncation cannot split a secret value
+  // across the cutoff and bypass full-value redaction in redactText().
+  const lastNewline = stderr.lastIndexOf("\n");
+  return lastNewline === -1 ? "" : stderr.slice(0, lastNewline);
 }
 
 function failureWarnings(
@@ -114,9 +89,20 @@ export async function inspectStdioServer(
   });
   const client = new Client({ name: "tare-mcp", version: VERSION }, { capabilities: {} });
   let stderr = "";
+  let stderrTruncated = false;
 
   transport.stderr?.on("data", (chunk: Buffer | string) => {
-    stderr += chunk.toString();
+    if (stderrTruncated) {
+      return;
+    }
+    const text = chunk.toString();
+    const remaining = MAX_STDERR_CHARS - stderr.length;
+    if (text.length > remaining) {
+      stderr += text.slice(0, remaining);
+      stderrTruncated = true;
+      return;
+    }
+    stderr += text;
   });
 
   const close = async () => {
@@ -152,7 +138,13 @@ export async function inspectStdioServer(
     return createStaticInspection(
       server,
       "fallback-static-insufficient",
-      failureWarnings(server, error, options.timeoutMs, stderr, secrets)
+      failureWarnings(
+        server,
+        error,
+        options.timeoutMs,
+        finalizeStderr(stderr, stderrTruncated),
+        secrets
+      )
     );
   }
 }

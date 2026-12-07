@@ -3,10 +3,7 @@ export type TransportKind = "stdio" | "streamable-http" | "http" | "sse" | "unkn
 export type ReportTransportKind = "stdio" | "streamable-http" | "sse" | "programmatic" | "unknown";
 
 export type InspectionMode =
-  | "live"
-  | "programmatic"
-  | "static-insufficient"
-  | "fallback-static-insufficient";
+  "live" | "programmatic" | "static-insufficient" | "fallback-static-insufficient";
 
 export type Confidence = "high" | "medium" | "low";
 
