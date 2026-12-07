@@ -121,7 +121,7 @@ async function inspectServer(
   }
 
   const inspected = createStaticInspection(server, "fallback-static-insufficient", [
-    `${server.transport ?? "unknown"} transport is unsupported in v0.1.`,
+    `${server.transport ?? "unknown"} transport is unsupported.`,
     "Static fallback cannot see actual tool definitions.",
     "Run again with a stdio or Streamable HTTP MCP server config."
   ]);
