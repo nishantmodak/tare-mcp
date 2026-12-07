@@ -7,10 +7,21 @@ import { listAllTools } from "./mcpTools.js";
 import { createStaticInspection } from "./staticInspector.js";
 import type { InspectorOptions, InspectedServer, NormalizedServer } from "./types.js";
 
-const MAX_STDERR_BYTES = 64 * 1024;
+const MAX_STDERR_CHARS = 64 * 1024;
 
 export function buildServerEnv(server: NormalizedServer): Record<string, string> {
   return { ...(server.env ?? {}) };
+}
+
+function finalizeStderr(stderr: string, truncated: boolean): string {
+  if (!truncated) {
+    return stderr;
+  }
+
+  // Discard the incomplete final line so truncation cannot split a secret value
+  // across the cutoff and bypass full-value redaction in redactText().
+  const lastNewline = stderr.lastIndexOf("\n");
+  return lastNewline === -1 ? "" : stderr.slice(0, lastNewline);
 }
 
 function failureWarnings(
@@ -78,13 +89,20 @@ export async function inspectStdioServer(
   });
   const client = new Client({ name: "tare-mcp", version: VERSION }, { capabilities: {} });
   let stderr = "";
+  let stderrTruncated = false;
 
   transport.stderr?.on("data", (chunk: Buffer | string) => {
-    if (stderr.length >= MAX_STDERR_BYTES) {
+    if (stderrTruncated) {
       return;
     }
-    const remaining = MAX_STDERR_BYTES - stderr.length;
-    stderr += chunk.toString().slice(0, remaining);
+    const text = chunk.toString();
+    const remaining = MAX_STDERR_CHARS - stderr.length;
+    if (text.length > remaining) {
+      stderr += text.slice(0, remaining);
+      stderrTruncated = true;
+      return;
+    }
+    stderr += text;
   });
 
   const close = async () => {
@@ -120,7 +138,13 @@ export async function inspectStdioServer(
     return createStaticInspection(
       server,
       "fallback-static-insufficient",
-      failureWarnings(server, error, options.timeoutMs, stderr, secrets)
+      failureWarnings(
+        server,
+        error,
+        options.timeoutMs,
+        finalizeStderr(stderr, stderrTruncated),
+        secrets
+      )
     );
   }
 }
