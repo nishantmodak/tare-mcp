@@ -91,6 +91,7 @@ export type TareReport = {
     staticOnly: boolean;
     inspectionMode: "live default" | "static-only" | "programmatic";
     budgetExceeded?: boolean;
+    strictFailures?: string[];
     budgetTokens?: number;
     budgetTokenizer?: "claude" | "openai";
   };

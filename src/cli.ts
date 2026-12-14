@@ -1,6 +1,8 @@
+import { writeFile } from "node:fs/promises";
 import { Command } from "commander";
 import { z } from "zod";
 import { analyzeServers } from "./analysis/analyze.js";
+import type { TareReport } from "./analysis/types.js";
 import { discoverConfigs } from "./discovery/discoverConfigs.js";
 import { discoverSessionServers, mergeSessionServers } from "./discovery/discoverSessionServers.js";
 import { parseConfigFile } from "./discovery/parseConfig.js";
@@ -12,6 +14,7 @@ import type { NormalizedServer, InspectedServer } from "./inspectors/types.js";
 import { createStaticInspection } from "./inspectors/staticInspector.js";
 import { inspectStdioServer } from "./inspectors/stdioMcpInspector.js";
 import { inspectStreamableHttpServer } from "./inspectors/streamableHttpMcpInspector.js";
+import { renderBudgetBadge } from "./reporters/budgetBadge.js";
 import {
   renderDiffHumanReport,
   renderDiffThresholdFailure
@@ -32,6 +35,8 @@ import { runHook } from "./hook/hookCommand.js";
 
 const CliOptionsSchema = z.object({
   noExec: z.boolean().default(false),
+  strict: z.boolean().default(false),
+  badge: z.string().min(1).optional(),
   timeout: z.coerce.number().int().positive().default(5000),
   budget: z.coerce.number().int().positive().optional(),
   tokenizer: z.enum(["claude", "openai"]).default("claude"),
@@ -129,8 +134,29 @@ async function inspectServer(
   return inspected;
 }
 
+function inspectionFailures(report: TareReport): string[] {
+  const failures: string[] = [];
+  if (report.summary.configFiles === 0) {
+    failures.push("No MCP configuration found.");
+  } else if (report.summary.servers === 0) {
+    failures.push("No enabled MCP servers found.");
+  } else if (report.summary.tools === 0) {
+    failures.push("No tools returned.");
+  }
+  if (report.summary.insufficientServers > 0) {
+    failures.push("Live inspection incomplete for one or more servers.");
+  }
+  if (report.warnings.length > 0) {
+    failures.push("Inspection produced warnings. Check the report for details.");
+  }
+  return failures;
+}
+
 async function run(rawOptions: unknown): Promise<number> {
   const options = CliOptionsSchema.parse(normalizeRawOptions(rawOptions));
+  if (options.badge && options.budget === undefined) {
+    throw new UsageError("--badge requires --budget.");
+  }
   const discovered = await discoverConfigs();
   const parsedConfigs = await Promise.all(
     discovered.paths.map((configPath) => parseConfigFile(configPath))
@@ -145,8 +171,10 @@ async function run(rawOptions: unknown): Promise<number> {
     inspectedServers.push(await inspectServer(server, options));
   }
 
-  const sessionResult = await discoverSessionServers();
-  const allInspectedServers = mergeSessionServers(inspectedServers, sessionResult.servers);
+  // Cached desktop tools cannot establish that a CI runner inspected the configured servers.
+  const allInspectedServers = options.strict
+    ? inspectedServers
+    : mergeSessionServers(inspectedServers, (await discoverSessionServers()).servers);
 
   const tokenWarnings: string[] = [];
   const envClaudeTokenizer =
@@ -172,6 +200,13 @@ async function run(rawOptions: unknown): Promise<number> {
   // Token warnings are emitted during analyzeServers while payloads are counted.
   // Append them after analysis so JSON/human reports include opt-in API fallback notices.
   report.warnings.push(...tokenWarnings);
+  const failures = inspectionFailures(report);
+  if (options.strict) {
+    report.metadata.strictFailures = failures;
+    for (const failure of failures) {
+      status(`FAILED: --strict: ${failure}`);
+    }
+  }
 
   const budgetTokenizer = options.tokenizer as BudgetTokenizer;
   const budgetExceeded =
@@ -180,6 +215,14 @@ async function run(rawOptions: unknown): Promise<number> {
     report.metadata.budgetTokens = options.budget;
     report.metadata.budgetTokenizer = budgetTokenizer;
     report.metadata.budgetExceeded = budgetExceeded;
+    if (options.badge) {
+      const badge = renderBudgetBadge(
+        failures.length ? undefined : budgetActual(report, budgetTokenizer),
+        options.budget,
+        budgetTokenizer
+      );
+      await writeFile(options.badge, badge);
+    }
   }
 
   if (options.json) {
@@ -191,7 +234,7 @@ async function run(rawOptions: unknown): Promise<number> {
     }
   }
 
-  return budgetExceeded ? 1 : 0;
+  return budgetExceeded || (options.strict && failures.length > 0) ? 1 : 0;
 }
 
 async function runDiff(
@@ -305,6 +348,8 @@ export function createProgram(): Command {
     )
     .version(VERSION)
     .option("--no-exec", "Static-only mode. Does not spawn MCP servers or call hosted MCP URLs.")
+    .option("--strict", "Require live inspection, at least one tool and no report warnings.")
+    .option("--badge <path>", "Write an SVG token budget badge. Requires --budget.")
     .option("--timeout <ms>", "Live inspection timeout per server. Default: 5000.", "5000")
     .option("--budget <tokens>", "Fail if estimated context weight exceeds budget.")
     .option("--tokenizer <name>", "Budget tokenizer: claude or openai. Default: claude.", "claude")

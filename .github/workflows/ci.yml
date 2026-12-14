@@ -35,3 +35,24 @@ jobs:
       - run: pnpm run format:check
       - run: pnpm build
 
+      - name: Generate a baseline with the built CLI
+        working-directory: examples/live-stdio
+        run: node ../../dist/cli.js --strict --json > baseline.json
+
+      - name: Check the example with the GitHub Action
+        uses: ./
+        id: tare
+        with:
+          working-directory: examples/live-stdio
+          baseline: baseline.json
+          max-token-increase: 0
+          budget: 40000
+          badge: tare-budget.svg
+
+      - name: Verify the report, token output and README badge
+        env:
+          REPORT: ${{ steps.tare.outputs.report }}
+          TOKENS: ${{ steps.tare.outputs.tokens }}
+        run: |
+          jq -e --arg tokens "$TOKENS" '.summary.tools == 2 and (.summary.estimatedTokens.claude | tostring) == $tokens' "$REPORT"
+          git diff --exit-code -- examples/live-stdio/tare-budget.svg

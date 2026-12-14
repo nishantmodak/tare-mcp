@@ -2,6 +2,13 @@
 
 All notable changes to `tare-mcp` are documented in this file.
 
+## Unreleased
+
+- Add `--strict` to fail incomplete live inspections and ignore cached Claude sessions.
+- Add a composite GitHub Action for strict budget and baseline checks.
+- Generate self-contained SVG token budget badges with `--badge <path>` and `--budget`.
+- Discard partial stderr lines when a server stops exactly at the 64 KiB capture limit.
+
 ## [0.5.0] - 2026-12-06
 
 ### Changed

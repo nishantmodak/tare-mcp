@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { TareReport } from "../analysis/types.js";
-import { tempDir } from "./testUtils.js";
+import { fixturePath, tempDir } from "./testUtils.js";
 
 type CliResult = {
   code: number;
@@ -12,17 +12,118 @@ type CliResult = {
 };
 
 describe("tare-mcp analyze CLI", () => {
+  const live = { command: process.execPath, args: [fixturePath("fakeStdioServer.mjs")] };
+
+  it("ignores cached sessions in strict mode and preserves default behavior", async () => {
+    const home = await tempDir();
+    try {
+      const cache = path.join(home.path, "Library/Application Support/Claude/claude-code-sessions");
+      await mkdir(cache, { recursive: true });
+      await writeFile(
+        path.join(cache, "session.json"),
+        JSON.stringify({
+          remoteMcpServersConfig: [{ uuid: "1", name: "cached", tools: [{ name: "search" }] }]
+        })
+      );
+      const normal = await runCli(["--json"], home.path);
+      expect(normal.code).toBe(0);
+      expect(JSON.parse(normal.stdout).summary.tools).toBe(1);
+
+      const strict = await runCli(["--strict", "--json"], home.path);
+      expect(strict.code).toBe(1);
+      expect(strict.stderr).toContain("No MCP configuration");
+      expect(JSON.parse(strict.stdout).summary.tools).toBe(0);
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it.each([
+    {
+      servers: {
+        live,
+        broken: { command: process.execPath, args: [fixturePath("authFailureServer.mjs")] }
+      },
+      reason: "Live inspection incomplete"
+    },
+    {
+      servers: { empty: { ...live, args: [...live.args, "--empty"] } },
+      reason: "No tools returned"
+    },
+    { servers: { live, malformed: null }, reason: "warnings" },
+    { servers: { disabled: { ...live, disabled: true } }, reason: "No enabled MCP servers" },
+    { servers: { live }, reason: "Live inspection incomplete", flags: ["--no-exec"] }
+  ])("fails strict checks for $reason", async ({ servers, reason, flags }) => {
+    const home = await tempDir();
+    try {
+      await writeConfig(home.path, servers);
+      const badge = path.join(home.path, "badge.svg");
+      const result = await runCli(
+        ["--strict", "--json", "--badge", badge, "--budget", "40000", ...(flags ?? [])],
+        home.path
+      );
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain(reason);
+      expect(JSON.parse(result.stdout).metadata.strictFailures).toContainEqual(
+        expect.stringContaining(reason)
+      );
+      expect(await readFile(badge, "utf8")).toContain("incomplete");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it.each([40000, 1])(
+    "writes the selected estimate even on budget failure (%i)",
+    async (budget) => {
+      const home = await tempDir();
+      try {
+        await writeConfig(home.path, { live });
+        const badge = path.join(home.path, "badge.svg");
+        const result = await runCli(
+          [
+            "--json",
+            "--strict",
+            "--tokenizer",
+            "openai",
+            "--budget",
+            String(budget),
+            "--badge",
+            badge
+          ],
+          home.path
+        );
+        const report = JSON.parse(result.stdout) as TareReport;
+        expect(result.code).toBe(budget === 1 ? 1 : 0);
+        expect(report.metadata.strictFailures).toEqual([]);
+        expect(report.summary.tools).toBe(2);
+        const svg = await readFile(badge, "utf8");
+        expect(svg).toContain("OpenAI cl100k");
+        expect(svg).toContain(
+          `${report.summary.estimatedTokens.openaiCl100k} / ${budget.toLocaleString("en-US")} tokens`
+        );
+        expect(svg).toContain(budget === 1 ? "#b42335" : "#08775d");
+      } finally {
+        await home.cleanup();
+      }
+    }
+  );
+
+  it("rejects --badge without a budget before inspection", async () => {
+    const home = await tempDir();
+    try {
+      const result = await runCli(["--badge", path.join(home.path, "badge.svg")], home.path);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("--badge requires --budget");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
   it("includes selected-tokenizer budget metadata in JSON reports", async () => {
     const home = await tempDir();
     try {
-      const claudeDir = path.join(home.path, ".claude");
-      await mkdir(claudeDir, { recursive: true });
-      await writeFile(
-        path.join(claudeDir, "mcp.json"),
-        JSON.stringify({ mcpServers: { example: { command: "example-mcp" } } }),
-        "utf8"
-      );
-
+      await writeConfig(home.path, { example: { command: "example-mcp" } });
       const result = await runCli(
         ["--no-exec", "--json", "--budget", "1", "--tokenizer", "openai"],
         home.path
@@ -41,14 +142,24 @@ describe("tare-mcp analyze CLI", () => {
   });
 });
 
+async function writeConfig(home: string, mcpServers: Record<string, unknown>) {
+  const dir = path.join(home, ".claude");
+  await mkdir(dir);
+  await writeFile(path.join(dir, "mcp.json"), JSON.stringify({ mcpServers }));
+}
+
 function runCli(args: string[], home: string): Promise<CliResult> {
   const cliPath = path.join(import.meta.dirname, "..", "cli.ts");
-  const repoRoot = path.join(import.meta.dirname, "..", "..");
-  const child = spawn(process.execPath, ["--import", "tsx", cliPath, ...args], {
-    cwd: repoRoot,
-    env: { ...process.env, HOME: home, NO_COLOR: "1" },
-    stdio: ["ignore", "pipe", "pipe"]
-  });
+
+  const child = spawn(
+    process.execPath,
+    ["--import", import.meta.resolve("tsx"), cliPath, ...args],
+    {
+      cwd: home,
+      env: { ...process.env, HOME: home, NO_COLOR: "1" },
+      stdio: ["ignore", "pipe", "pipe"]
+    }
+  );
 
   let stdout = "";
   let stderr = "";
