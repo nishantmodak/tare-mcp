@@ -97,7 +97,8 @@ export async function inspectStdioServer(
     }
     const text = chunk.toString();
     const remaining = MAX_STDERR_CHARS - stderr.length;
-    if (text.length > remaining) {
+    // An abruptly exiting child can leave exactly one full buffer and no later chunk.
+    if (text.length >= remaining) {
       stderr += text.slice(0, remaining);
       stderrTruncated = true;
       return;

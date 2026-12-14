@@ -70,6 +70,8 @@ Think of it as `du -sh node_modules`, but for agent tool context.
 - [JSON Usage](#json-usage)
 - [PR Regression Checks](#pr-regression-checks)
 - [CI Usage](#ci-usage)
+  - [GitHub Action](#github-action)
+  - [Token budget badge](#token-budget-badge)
 - [Claude Code Hook](#claude-code-hook)
 - [Publishing to npm](#publishing-to-npm)
 - [CLI](#cli)
@@ -544,21 +546,23 @@ Secrets from env vars and headers are redacted.
 
 `tare-mcp diff` compares two `tare-mcp --json` reports. It is built for pull requests: generate a fresh report in CI, compare it to a committed baseline, and fail when the MCP surface grows beyond a threshold.
 
+Use `diff --strict` to reject incomplete inputs before comparing them. Both reports must describe live servers with at least one tool in total and no warnings. Invalid inputs exit with code 2. For programmatic reports from `measureTools()`, omit `--strict` on the diff command.
+
 Diff mode only reads JSON files. It does not spawn stdio servers, call hosted MCP URLs, or re-run live inspection.
 
 Create an auditable baseline and commit it:
 
 ```bash
 mkdir -p .tare
-npx tare-mcp --json > .tare/baseline.json
+npx tare-mcp --strict --json > .tare/baseline.json
 git add .tare/baseline.json
 ```
 
 Compare the current branch against that baseline:
 
 ```bash
-npx tare-mcp --json > tare-report.json
-npx tare-mcp diff --base .tare/baseline.json --head tare-report.json
+npx tare-mcp --strict --json > tare-report.json
+npx tare-mcp diff --strict --base .tare/baseline.json --head tare-report.json
 ```
 
 Example output:
@@ -610,7 +614,7 @@ The selected tokenizer applies to threshold math and to the server/tool detail s
 Human output shows new servers, removed servers, largest changes to existing servers, new tools, removed tools, changed tools, and overlap-cluster changes. JSON output is available for automation:
 
 ```bash
-npx tare-mcp diff --base .tare/baseline.json --head tare-report.json --json
+npx tare-mcp diff --strict --base .tare/baseline.json --head tare-report.json --json
 ```
 
 When a growth is intentional, regenerate `.tare/baseline.json` on the accepted setup and commit that change in the same PR.
@@ -627,58 +631,91 @@ Estimates are still estimates. The value of the baseline workflow is consistency
 
 ## CI usage
 
+Use Node.js 22.12+ (24 recommended). The `--strict` and `--badge` flags require a version of `tare-mcp` newer than 0.5.0. Install your MCP servers and provide any required credentials before running the check. Run it from the directory containing `.mcp.json`.
+
+```bash
+npx --yes tare-mcp --strict --budget 40000 --json > tare-report.json
+```
+
+`--strict` checks only the project files `.mcp.json`, `mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` in the working directory. It ignores home-directory configs and cached Claude sessions.
+
+The check exits with code 1 if any of these conditions apply.
+
+- No project config, no enabled servers, or zero tools across all servers
+- A server falls back to static inspection, or the report contains warnings
+- The selected token estimate exceeds the budget
+
+The JSON report includes `metadata.strictFailures` and, when a budget is set, `metadata.budgetExceeded`. Without `--strict`, incomplete inspections remain advisory.
+
+Live inspection runs configured commands and contacts hosted endpoints. Use trusted configurations and keep secrets out of untrusted pull request jobs. For a static inventory, use `--no-exec --json`. Static data cannot pass a strict check.
+
+### GitHub Action
+
+The [composite Action](action.yml) always runs in strict mode and uses the CLI from the same Git revision. It installs locked dependencies in the Action directory. Pin the Action to a reviewed commit for production.
+
 ```yaml
 name: MCP context budget
-
-on:
-  pull_request:
+on: pull_request
+permissions:
+  contents: read
 
 jobs:
   tare:
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
         with:
-          node-version: 20
-      - run: npx tare-mcp --budget 40000
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: nishantmodak/tare-mcp@main
+        id: tare
+        with:
+          budget: 40000
+          badge: tare-budget.svg
 ```
 
-For PR regression checks, commit `.tare/baseline.json` and compare the generated report in CI:
+To also check for regressions, [commit a baseline](#pr-regression-checks) and add these inputs under `with`. A value of `0` rejects any increase.
 
 ```yaml
-name: MCP context regression
-
-on:
-  pull_request:
-
-jobs:
-  tare-mcp:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - run: npx tare-mcp --json > tare-report.json
-
-      - run: |
-          npx tare-mcp diff \
-            --base .tare/baseline.json \
-            --head tare-report.json \
-            --max-token-increase 5000 \
-            --max-tool-increase 20 \
-            --max-overlap-increase 0
+baseline: .tare/baseline.json
+max-token-increase: 1000
+max-tool-increase: 5
+max-server-increase: 0
+max-overlap-increase: 0
 ```
 
-For CI systems that should not execute local MCP server commands, use static-only mode and treat the result as insufficient:
+Set `working-directory` for a subproject. The baseline and badge paths are relative to that directory. Both checks use `tokenizer` (`claude` by default or `openai` for cl100k). Set `timeout` in milliseconds per server (default 5000). The Action writes a GitHub job summary and exposes two outputs.
+
+| Output | Value |
+| --- | --- |
+| `${{ steps.tare.outputs.tokens }}` | Selected estimate, omitted for incomplete inspections |
+| `${{ steps.tare.outputs.report }}` | Absolute path to the JSON report on the runner |
+
+### Token budget badge
+
+This badge measures the [two-tool stdio example](examples/live-stdio) against a 40,000-token budget.
+
+[![tare-mcp example token budget](examples/live-stdio/tare-budget.svg)](examples/live-stdio)
+
+Generate your own SVG locally with the CLI or use the Action's `badge` input above. Both accept an `.svg` path and create missing parent directories.
 
 ```bash
-npx tare-mcp --no-exec --json
+npx --yes tare-mcp --strict --budget 40000 --badge tare-budget.svg
+git add tare-budget.svg
+```
+
+Commit the SVG alongside your README and embed it with this Markdown.
+
+```md
+[![MCP token budget](./tare-budget.svg)](https://github.com/nishantmodak/tare-mcp)
+```
+
+The badge shows the estimated tokens and budget in green when within budget and red when over. Incomplete inspections show an amber “incomplete” label. The SVG is a snapshot with no tool definitions or external dependencies. The Action writes it on the runner and never pushes changes. To catch stale badges, add a step after the Action in a project that tracks the SVG.
+
+```yaml
+- run: git diff --exit-code -- tare-budget.svg
 ```
 
 ## Claude Code Hook
@@ -789,6 +826,8 @@ MCP made tools easy to connect. It did not make them cheap to carry.
 
 Options:
   --no-exec                    Static-only mode. Does not spawn MCP servers or call hosted MCP URLs.
+  --strict                     Inspect project configs only. Require live tools and no warnings.
+  --badge <path>               Write an SVG token budget badge. Requires --budget.
   --timeout <ms>               Live inspection timeout per server. Default: 5000.
   --budget <tokens>            Fail if estimated context weight exceeds budget.
   --tokenizer <name>           Budget tokenizer: claude or openai. Default: claude.
@@ -803,6 +842,7 @@ Usage: tare-mcp diff [options] [base-report] [head-report]
 Compare two tare-mcp JSON reports without inspecting MCP servers.
 
 Options:
+  --strict                           Require complete live inspections in both reports.
   --base <path>                      Baseline JSON report from tare-mcp --json.
   --head <path>                      Head JSON report from tare-mcp --json.
   --json                             Output JSON diff report.
@@ -836,6 +876,7 @@ Completed:
 - [x] Programmatic API for running agents through `measureTools()`
 - [x] Programmatic JSON reports compatible with `tare-mcp diff`
 - [x] Claude Code hook (`tare-mcp hook`) for OTLP telemetry on session end
+- [x] Strict CI checks, GitHub Action and SVG token budget badges
 - [x] Cached Claude connector and plugin MCP config discovery
 
 Next:
@@ -848,7 +889,6 @@ Later:
 - [ ] Better SSE fallback
 - [ ] Improved Claude local token estimator
 - [ ] Opt-in API-backed token counting improvements
-- [ ] Dedicated GitHub Action wrapper
 - [ ] HTML reports
 - [ ] MCP profile generator
 - [ ] `tare-mcp --fix` to generate lean MCP profiles

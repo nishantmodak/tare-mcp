@@ -1,0 +1,90 @@
+name: tare-mcp
+description: Inspect live MCP tools and enforce token budgets and regression limits.
+branding:
+  icon: activity
+  color: green
+
+inputs:
+  working-directory:
+    description: Directory containing the MCP configuration.
+    default: "."
+  budget:
+    description: Maximum estimated tokens. Required for a badge.
+  tokenizer:
+    description: Tokenizer for the budget and regression check (claude or openai).
+    default: claude
+  timeout:
+    description: Live inspection timeout per server in milliseconds.
+    default: "5000"
+  badge:
+    description: Optional SVG output path relative to the working directory.
+  baseline:
+    description: Optional baseline JSON path relative to the working directory.
+  max-token-increase:
+    description: Allowed token growth against the baseline.
+  max-tool-increase:
+    description: Allowed tool count growth against the baseline.
+  max-server-increase:
+    description: Allowed server count growth against the baseline.
+  max-overlap-increase:
+    description: Allowed new overlap clusters against the baseline.
+
+outputs:
+  report:
+    description: Absolute path to the JSON report on the runner.
+    value: ${{ steps.check.outputs.report }}
+  tokens:
+    description: Estimated tokens for the selected tokenizer. Unset for incomplete inspections.
+    value: ${{ steps.check.outputs.tokens }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install tare-mcp from the selected Action revision
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npx --yes pnpm@10.32.1 install --frozen-lockfile --ignore-scripts --prod=false
+
+    - name: Check MCP context
+      id: check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BUDGET: ${{ inputs.budget }}
+        TOKENIZER: ${{ inputs.tokenizer }}
+        TIMEOUT_MS: ${{ inputs.timeout }}
+        BADGE: ${{ inputs.badge }}
+        BASELINE: ${{ inputs.baseline }}
+        MAX_TOKENS: ${{ inputs.max-token-increase }}
+        MAX_TOOLS: ${{ inputs.max-tool-increase }}
+        MAX_SERVERS: ${{ inputs.max-server-increase }}
+        MAX_OVERLAPS: ${{ inputs.max-overlap-increase }}
+      run: |
+        cli=("$GITHUB_ACTION_PATH/node_modules/.bin/tsx" --tsconfig "$GITHUB_ACTION_PATH/tsconfig.json" "$GITHUB_ACTION_PATH/src/cli.ts")
+        limits=()
+        if [[ -n "$MAX_TOKENS" ]]; then limits+=("--max-token-increase=$MAX_TOKENS"); fi
+        if [[ -n "$MAX_TOOLS" ]]; then limits+=("--max-tool-increase=$MAX_TOOLS"); fi
+        if [[ -n "$MAX_SERVERS" ]]; then limits+=("--max-server-increase=$MAX_SERVERS"); fi
+        if [[ -n "$MAX_OVERLAPS" ]]; then limits+=("--max-overlap-increase=$MAX_OVERLAPS"); fi
+        if [[ -z "$BASELINE" && ${#limits[@]} -gt 0 ]]; then
+          echo "::error::Regression limits require a baseline."
+          exit 1
+        fi
+
+        args=(--strict --json "--timeout=$TIMEOUT_MS" "--tokenizer=$TOKENIZER")
+        if [[ -n "$BUDGET" ]]; then args+=("--budget=$BUDGET"); fi
+        if [[ -n "$BADGE" ]]; then args+=("--badge=$BADGE"); fi
+
+        report="$(mktemp -d "$RUNNER_TEMP/tare.XXXXXX")/report.json"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        result=0
+        "${cli[@]}" "${args[@]}" > "$report" || result=$?
+        if [[ ! -s "$report" ]]; then
+          echo "::error::tare-mcp did not produce a report."
+          exit 1
+        fi
+        node "$GITHUB_ACTION_PATH/src/reporters/actionSummary.mjs" "$report"
+        if [[ "$result" != 0 ]]; then exit "$result"; fi
+        if [[ -n "$BASELINE" ]]; then
+          "${cli[@]}" diff --strict "--base=$BASELINE" "--head=$report" "--tokenizer=$TOKENIZER" "${limits[@]}"
+        fi

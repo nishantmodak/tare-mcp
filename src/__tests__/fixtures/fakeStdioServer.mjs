@@ -22,6 +22,9 @@ const server = new Server(
 );
 
 server.setRequestHandler(ListToolsRequestSchema, (request) => {
+  if (process.argv.includes("--empty")) {
+    return { tools: [] };
+  }
   if (request.params?.cursor === "page-2") {
     return {
       tools: [

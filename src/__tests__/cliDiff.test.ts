@@ -35,6 +35,7 @@ describe("tare-mcp diff CLI", () => {
 
       const result = await runCli([
         "diff",
+        "--strict",
         "--base",
         basePath,
         "--head",
@@ -95,6 +96,27 @@ describe("tare-mcp diff CLI", () => {
       expect(parsed.recommendations.map((entry) => entry.message).join("\n")).not.toContain(
         "No MCP context regression"
       );
+    } finally {
+      await dir.cleanup();
+    }
+  });
+
+  it.each(["base", "head"])("rejects an incomplete %s report only with --strict", async (side) => {
+    const dir = await tempDir();
+    try {
+      const basePath = path.join(dir.path, "base.json");
+      const headPath = path.join(dir.path, "head.json");
+      const incomplete = baseReport();
+      incomplete.servers[0].inspectionMode = "fallback-static-insufficient";
+      incomplete.summary.insufficientServers = 1;
+      await writeFile(basePath, JSON.stringify(side === "base" ? incomplete : baseReport()));
+      await writeFile(headPath, JSON.stringify(side === "head" ? incomplete : headReport()));
+      const args = ["diff", basePath, headPath];
+      const result = await runCli([...args, "--strict"]);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain(`${side}.json failed --strict`);
+      expect(result.stdout).toBe("");
+      expect((await runCli(args)).code).toBe(0);
     } finally {
       await dir.cleanup();
     }

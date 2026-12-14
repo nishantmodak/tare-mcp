@@ -125,28 +125,31 @@ describe("inspectStdioServer", () => {
     }
   });
 
-  it("does not leak a partial secret when stderr is truncated at the 64 KiB limit", async () => {
-    const secret = "unlabeled-secret-value-1234567890";
-    const script = [
-      'const secret = process.env.SERVER_SECRET ?? "";',
-      'const prefix = "startup failure " + secret + "\\n";',
-      "const padLength = 64 * 1024 - prefix.length - 10;",
-      'process.stderr.write(prefix + "x".repeat(padLength) + secret + "\\n");',
-      "process.exit(1);"
-    ].join(" ");
+  it.each([0, 10])(
+    "redacts the last partial line at 64 KiB with %i extra characters",
+    async (extra) => {
+      const secret = "unlabeled-secret-value-1234567890";
+      const script = [
+        'const secret = process.env.SERVER_SECRET ?? "";',
+        'const prefix = "startup failure " + secret + "\\n";',
+        "const padLength = 64 * 1024 - prefix.length - 10;",
+        `process.stderr.write(prefix + "x".repeat(padLength) + secret.slice(0, 10 + ${extra}));`,
+        "process.exitCode = 1;"
+      ].join(" ");
 
-    const result = await inspectStdioServer(
-      stdioServer({
-        args: ["-e", script],
-        env: { SERVER_SECRET: secret }
-      }),
-      { timeoutMs: 2000 }
-    );
+      const result = await inspectStdioServer(
+        stdioServer({
+          args: ["-e", script],
+          env: { SERVER_SECRET: secret }
+        }),
+        { timeoutMs: 2000 }
+      );
 
-    const serialized = JSON.stringify(result);
-    expect(result.inspectionMode).toBe("fallback-static-insufficient");
-    expect(serialized).toContain("[REDACTED]");
-    expect(serialized).not.toContain(secret);
-    expect(serialized).not.toContain(secret.slice(0, 10));
-  });
+      const serialized = JSON.stringify(result);
+      expect(result.inspectionMode).toBe("fallback-static-insufficient");
+      expect(serialized).toContain("[REDACTED]");
+      expect(serialized).not.toContain(secret);
+      expect(serialized).not.toContain(secret.slice(0, 10));
+    }
+  );
 });
