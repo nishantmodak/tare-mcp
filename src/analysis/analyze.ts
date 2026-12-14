@@ -3,12 +3,13 @@ import type { InspectedServer, ToolContextPayload } from "../inspectors/types.js
 import { stableStringify } from "../utils/stableJson.js";
 import type { TokenEstimator } from "../tokens/countTokens.js";
 import { explainTool } from "./explain.js";
-import { buildRecommendations } from "./recommendations.js";
+import { buildRecommendations, rankOptimizations } from "./recommendations.js";
 import { OverlapDetector } from "./overlapDetector.js";
 import type { AnalyzedTool, TareReport } from "./types.js";
 
 export type AnalyzeOptions = {
   explain?: boolean;
+  tokenizer?: "claude" | "openai";
   configFiles: number;
   staticOnly: boolean;
   warnings?: string[];
@@ -170,5 +171,9 @@ export async function analyzeServers(
   };
 
   report.recommendations = buildRecommendations(report);
+  if (options.explain) {
+    report.optimizations = rankOptimizations(report, options.tokenizer);
+    report.metadata.optimizationTokenizer = options.tokenizer ?? "claude";
+  }
   return report;
 }

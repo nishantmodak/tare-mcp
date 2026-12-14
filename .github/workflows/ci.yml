@@ -35,6 +35,14 @@ jobs:
       - run: pnpm run format:check
       - run: pnpm build
 
+      - name: Compare all four example catalogs
+        working-directory: examples/profiles
+        run: |
+          node ../../dist/cli.js compare --strict --live --json \
+            --standard standard.json --read-only read-only.json \
+            --code-mode code-mode.json --code-mode-read-only code-mode-read-only.json > "$RUNNER_TEMP/profiles.json"
+          jq -e '.passed and ([.profiles[].tools] == [5, 3, 2, 2]) and (.profiles[1].delta < 0)' "$RUNNER_TEMP/profiles.json"
+
       - name: Generate a baseline with the built CLI
         working-directory: examples/live-stdio
         run: node ../../dist/cli.js --strict --json > baseline.json
@@ -45,6 +53,7 @@ jobs:
         with:
           working-directory: examples/live-stdio
           baseline: baseline.json
+          explain: "true"
           max-token-increase: 0
           budget: 40000
           badge: tare-budget.svg
@@ -55,4 +64,5 @@ jobs:
           TOKENS: ${{ steps.tare.outputs.tokens }}
         run: |
           jq -e --arg tokens "$TOKENS" '.summary.tools == 2 and (.summary.estimatedTokens.claude | tostring) == $tokens' "$REPORT"
+          jq -e '.optimizations[0].tool == "summarize_text" and .servers[0].tools[0].breakdown.fields.inputSchema.claude > 0' "$REPORT"
           git diff --exit-code -- examples/live-stdio/tare-budget.svg

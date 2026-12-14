@@ -1,5 +1,8 @@
 import { Command } from "commander";
 import { z } from "zod";
+import { compareProfiles, profiles, type ProfileInputs } from "./analysis/compare.js";
+import { loadProfile } from "./api/loadProfile.js";
+import { renderComparison } from "./reporters/compareReporter.js";
 import { analyzeServers } from "./analysis/analyze.js";
 import type { TareReport } from "./analysis/types.js";
 import { discoverConfigs, discoverProjectConfigs } from "./discovery/discoverConfigs.js";
@@ -161,20 +164,14 @@ function inspectionFailures(report: TareReport): string[] {
   return failures;
 }
 
-async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<number> {
-  const options = CliOptionsSchema.parse(normalizeRawOptions(rawOptions));
-  if (options.json && (explain?.tool || explain?.top !== undefined)) {
-    throw new UsageError(
-      "JSON reports include all tools. Omit the tool selector and --top with --json."
-    );
-  }
-  if (options.badge && options.budget === undefined) {
-    throw new UsageError("--badge requires --budget.");
-  }
-  if (options.badge && !options.badge.toLowerCase().endsWith(".svg")) {
-    throw new UsageError("--badge requires an .svg output path.");
-  }
-  const discovered = options.strict ? await discoverProjectConfigs() : await discoverConfigs();
+async function inspectConfigs(
+  discovered: { paths: string[]; warnings: string[] },
+  options: CliOptions,
+  {
+    includeSessions = false,
+    explain = false
+  }: { includeSessions?: boolean; explain?: boolean } = {}
+): Promise<TareReport> {
   const parsedConfigs = await Promise.all(
     discovered.paths.map((configPath) => parseConfigFile(configPath))
   );
@@ -189,7 +186,7 @@ async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<numbe
   }
 
   // Cached desktop tools cannot establish that a CI runner inspected the configured servers.
-  const allInspectedServers = options.strict
+  const allInspectedServers = !includeSessions
     ? inspectedServers
     : mergeSessionServers(inspectedServers, (await discoverSessionServers()).servers);
 
@@ -209,7 +206,8 @@ async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<numbe
       onWarning: (warning) => tokenWarnings.push(warning)
     }),
     {
-      explain: explain !== undefined,
+      explain,
+      tokenizer: options.tokenizer,
       configFiles: discovered.paths.length,
       staticOnly: options.noExec,
       warnings: [...discovered.warnings, ...parseWarnings]
@@ -218,6 +216,60 @@ async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<numbe
   // Token warnings are emitted during analyzeServers while payloads are counted.
   // Append them after analysis so JSON/human reports include opt-in API fallback notices.
   report.warnings.push(...tokenWarnings);
+  return report;
+}
+
+async function runCompare(
+  files: ProfileInputs<string> & { live?: boolean },
+  raw: unknown
+): Promise<number> {
+  const options = CliOptionsSchema.parse(normalizeRawOptions(raw));
+  if (!files.readOnly && !files.codeMode && !files.codeModeReadOnly) {
+    throw new UsageError(
+      "Supply --read-only, --code-mode or --code-mode-read-only alongside --standard."
+    );
+  }
+  if (files.live && options.noExec) throw new UsageError("--live conflicts with --no-exec.");
+  if (options.badge) throw new UsageError("Use --badge with a single inspection.");
+  if (!files.live && options.claudeTokenizer === "api") {
+    throw new UsageError("Offline comparison uses saved estimates or local token counts.");
+  }
+  const read = async (name: string) => {
+    const path = expandHome(name);
+    return files.live
+      ? inspectConfigs({ paths: [path], warnings: [] }, options)
+      : loadProfile(path);
+  };
+  const reports: ProfileInputs<TareReport> = { standard: await read(files.standard) };
+  for (const profile of profiles) {
+    const file = files[profile];
+    if (profile !== "standard" && file) reports[profile] = await read(file);
+  }
+  const result = compareProfiles(reports, options);
+  process.stdout.write(
+    options.json ? JSON.stringify(result, null, 2) + "\n" : renderComparison(result)
+  );
+  return result.passed ? 0 : 1;
+}
+
+async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<number> {
+  const options = CliOptionsSchema.parse(normalizeRawOptions(rawOptions));
+  if (options.json && (explain?.tool || explain?.top !== undefined)) {
+    throw new UsageError(
+      "JSON reports include all tools. Omit the tool selector and --top with --json."
+    );
+  }
+  if (options.badge && options.budget === undefined) {
+    throw new UsageError("--badge requires --budget.");
+  }
+  if (options.badge && !options.badge.toLowerCase().endsWith(".svg")) {
+    throw new UsageError("--badge requires an .svg output path.");
+  }
+  const discovered = options.strict ? await discoverProjectConfigs() : await discoverConfigs();
+  const report = await inspectConfigs(discovered, options, {
+    includeSessions: !options.strict,
+    explain: explain !== undefined
+  });
   const failures = inspectionFailures(report);
   if (options.strict) {
     report.metadata.strictFailures = failures;
@@ -415,6 +467,28 @@ export function createProgram(): Command {
         throw new UsageError("Use --top with a positive integer and no tool selector.");
       }
       process.exitCode = await run(program.opts(), { tool, top });
+    });
+
+  program
+    .command("compare")
+    .description("Compare upfront token costs across server-provided tool catalogs.")
+    .requiredOption("--standard <file>", "Standard full-access baseline.")
+    .option("--read-only <file>", "Standard read-only profile.")
+    .option("--code-mode <file>", "Code mode full-access profile.")
+    .option("--code-mode-read-only <file>", "Code mode read-only profile.")
+    .option("--live", "Inspect the supplied trusted MCP configs, including running commands.")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Provide a tare-mcp JSON report or complete tools/list result for each profile.",
+        "Include at least one variant. Use --live for trusted configs instead.",
+        "Use --json, --tokenizer openai, --strict or --budget <tokens> for all profiles.",
+        "Access labels are supplied by you. No tools are invoked to verify permissions."
+      ].join("\n")
+    )
+    .action(async (files: ProfileInputs<string> & { live?: boolean }) => {
+      process.exitCode = await runCompare(files, program.opts());
     });
 
   program

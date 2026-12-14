@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "notes": {
+      "command": "node",
+      "args": [
+        "server.mjs",
+        "--code-mode"
+      ]
+    }
+  }
+}

@@ -11,7 +11,7 @@ Measure how many tokens your MCP tool definitions consume and catch unexpected i
 **For GitHub Actions**, add this step after checking out a trusted project, setting up Node.js 24, and installing your MCP servers. The [complete workflow](#github-action) uses read-only repository permissions.
 
 ```yaml
-- uses: nishantmodak/tare-mcp@v0.6.0
+- uses: nishantmodak/tare-mcp@v0.7.0
   with:
     budget: 40000
 ```
@@ -72,6 +72,7 @@ Think of it as `du -sh node_modules`, but for agent tool context.
 - [Using tare-mcp in your agent](#using-tare-mcp-in-your-agent)
 - [CLI Quickstart](#cli-quickstart)
 - [Explain tool costs](#explain-tool-costs)
+- [Compare profiles](#compare-profiles)
 - [Hosted MCP Quickstart](#hosted-mcp-quickstart)
 - [Scenario Examples](#scenario-examples)
 - [Example Output](#example-output)
@@ -285,7 +286,7 @@ tare-mcp explain --top 10 --tokenizer openai
 tare-mcp explain --strict --json > report.json
 ```
 
-To try the command from this checkout before the next npm release, run the following from the repository root.
+To try the bundled example, run these commands from the repository root.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -310,6 +311,10 @@ tare-live-example.summarize_text  ~182 tokens
         32  /inputSchema/properties/text
         15  /inputSchema/required
 
+Where to trim first (current costs, savings depend on the edit)
+  tare-live-example.summarize_text /inputSchema/properties/maxSentences  ~38 tokens
+    Check this field for repeated constraints or verbose descriptions.
+
 Field estimates use local token weights scaled to each tool total.
 ```
 
@@ -319,7 +324,77 @@ The input schema accounts for 94 of this tool's 182 tokens. The 38 tokens attrib
 - Use `--json` without display filters to get all tools in the usual [diff-compatible report](#pr-regression-checks). Each tool gains `breakdown.fields` and up to three `breakdown.schemaContributors` with JSON Pointer paths. Paths can reveal property names. The breakdown omits raw schema values.
 - Use `await measureTools(tools, { explain: true })` for the same breakdown in an agent. Normal reports omit it.
 
+**Where to trim first** ranks up to one suggestion per displayed tool by the current cost of its largest actionable section. It checks the description, metadata and top three schema sections, skipping sections below 32 estimated tokens. Look for long examples, repeated constraints and large enums. Keep validation and access controls intact, then rerun your tests and compare the reports.
+
+JSON includes the complete ranked list in `optimizations` with server, tool, path, both estimates and a suggested edit. The CLI records the ranking tokenizer in `metadata.optimizationTokenizer`. The Node API defaults to Claude. Use `rankOptimizations(report, "openai")` on an explained report to rank by cl100k.
+
 **How estimates work.** Local cl100k counts weight the description, input and output schemas, annotations, metadata, and the tool name and wrapper. Tare scales those shares to each tool's existing Claude and cl100k estimates. The fields sum to the original totals, and percentages round independently. Even with API-backed Claude counting, field attribution stays local and adds no API requests. Static inspection cannot explain missing definitions.
+
+## Compare profiles
+
+A server can expose each tool directly (standard) or offer discovery and execution wrappers (code mode). Either can have full or read-only access. Measure the catalogs your server actually offers. Tare never derives permissions from tool names, adds flags to your server, or executes a tool to test access.
+
+Supply `--standard` and at least one variant. Keep server names and transports identical across profiles so the comparison measures the same set of servers.
+
+| Exposure | Full access | Read-only access |
+| --- | --- | --- |
+| Standard | `--standard` | `--read-only` |
+| Code mode | `--code-mode` | `--code-mode-read-only` |
+
+### Compare saved catalogs offline
+
+Use one JSON file per profile. Supply complete `tools/list` results such as `{"tools":[{"name":"search","inputSchema":{"type":"object"}}]}` or saved `tare-mcp --json` reports. Combine all pages into one tools array and omit the final cursor. Raw catalogs use local counting and a single synthetic server named `agent`. Reports retain their original estimates. Use the same input format and counting settings throughout.
+
+```bash
+npx tare-mcp compare --standard standard.json --read-only read-only.json
+npx tare-mcp compare --standard standard.json --code-mode code.json --tokenizer openai --json
+```
+
+By default, comparison reads only the specified files. It never starts a server or sends snapshots to a token API.
+
+### Try all four profiles live
+
+From a built checkout, run this example without credentials. The [sample server](examples/profiles/server.mjs) implements catalog listing only. Its flags are specific to this example.
+
+```bash
+cd examples/profiles
+node ../../dist/cli.js compare --live --strict \
+  --standard standard.json --read-only read-only.json \
+  --code-mode code-mode.json --code-mode-read-only code-mode-read-only.json
+```
+
+```text
+Profile                  Tools     Tokens   Change from standard
+Standard                     5        535   baseline
+Standard + read-only         3        346   -189 (-35.3%)
+Code mode                    2        240   -295 (-55.1%)
+Code mode + read-only        2        247   -288 (-53.8%)
+```
+
+Both code modes list two tools. The read-only version costs seven more tokens here because its description and launch arguments differ. The totals include upfront tool definitions and server metadata. Runtime discovery, execution, results and server instructions are outside this estimate. A smaller catalog alone cannot establish lower end-to-end cost or enforce read-only behavior.
+
+**Use `--live` only with trusted MCP configs.** It runs commands or contacts endpoints in the files you name, skipping ambient configs and cached sessions. Use your server's own arguments, environment or endpoints to select each profile. Run from the directory where relative commands resolve. Set `--timeout <ms>` per server if needed.
+
+### Use comparison in CI or Node.js
+
+- Use `--strict` for live configs or saved live reports. Raw snapshots and programmatic reports cannot pass this check.
+- Use `--budget 40000` to check every supplied profile, including standard. Equality passes. Select `--tokenizer openai` for cl100k or omit it for Claude.
+- Use `--json` for a comparison with `passed` and `profiles[]`. Each row includes the profile, tool count, tokens, signed delta and percentage relative to standard, budget result and any failure reason. Negative values mean a reduction. Keep the original reports for `tare-mcp diff`.
+- Warnings, empty catalogs, partial inspections and inconsistent reports fail comparison. An incomplete row has null tokens and deltas. An incomplete baseline suppresses every delta. Failed comparisons and invalid inputs exit nonzero.
+
+```js
+import { compareProfiles, measureTools } from "tare-mcp";
+
+const standard = await measureTools(standardTools);
+const readOnly = await measureTools(readOnlyTools);
+const result = compareProfiles({ standard, readOnly }, { budget: 40_000 });
+console.table(result.profiles);
+if (!result.passed) process.exitCode = 1;
+```
+
+### Upgrading from 0.6.0
+
+Existing CLI commands, budgets, Action outputs and saved diff baselines still work. Upgrade the npm package and pin the Action to the new revision to use the new features. Field breakdowns and ranked suggestions are opt-in. Rerun an inspection with `explain` to produce them because older reports omit the underlying schemas.
 
 ## Hosted MCP Quickstart
 
@@ -712,7 +787,7 @@ Live inspection runs configured commands and contacts hosted endpoints. Use trus
 
 Save the following workflow as `.github/workflows/tare.yml`. The example assumes your MCP commands are available on the runner. Add any project-specific install or build steps before the check. Use a runner with Bash, Node.js 22.12+ and npm registry access.
 
-The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.6.0/action.yml) always runs in strict mode and uses the CLI from the same Git revision. It installs locked dependencies in the Action directory. Pin the Action to a reviewed commit for production.
+The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.7.0/action.yml) always runs in strict mode and uses the CLI from the same Git revision. It installs locked dependencies in the Action directory. Pin the Action to a reviewed commit for production.
 
 ```yaml
 name: MCP context budget
@@ -730,11 +805,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: nishantmodak/tare-mcp@v0.6.0
+      - uses: nishantmodak/tare-mcp@v0.7.0
         id: tare
         with:
           budget: 40000
           badge: tare-budget.svg
+          explain: "true"
 ```
 
 #### Action inputs
@@ -744,6 +820,7 @@ All inputs are optional. With no inputs, the Action checks that the project expo
 | Input | Default | What it controls |
 | --- | --- | --- |
 | `working-directory` | `.` | Project directory for config discovery, server commands, baseline and badge paths |
+| `explain` | `false` | Set to `"true"` for field breakdowns and ranked suggestions in the report |
 | `budget` | Unset | Maximum estimated tokens. A count equal to the budget passes |
 | `tokenizer` | `claude` | Use `openai` for cl100k estimates in both budget and growth checks |
 | `timeout` | `5000` | Milliseconds allowed per live server |
@@ -766,7 +843,7 @@ max-overlap-increase: 0
 
 #### Action outputs
 
-The Action writes a GitHub job summary and exposes two outputs.
+The Action writes a GitHub job summary and exposes two outputs. With `explain: "true"`, the summary and logs include up to three suggestions with sanitized server names, tool names and schema paths, even when the budget fails. Leave it off for sensitive catalogs. Treat the full JSON as private because it can include descriptions, arguments, paths and other config details.
 
 | Output | Value |
 | --- | --- |
@@ -783,10 +860,10 @@ The Action writes a GitHub job summary and exposes two outputs.
 | Budget exceeded | Check the job summary and inspect the largest tools in the JSON report. Review changes before raising limits. |
 | Badge missing from README | Commit the SVG and reference its repository path. Files generated on a runner disappear when the job ends. |
 
-To reproduce a failure, run `npx --yes tare-mcp@0.6.0 --strict --budget 40000` from the same project directory. For a [two-tool example](https://github.com/nishantmodak/tare-mcp/tree/v0.6.0/examples/live-stdio) without credentials, run these commands in a fresh directory.
+To reproduce a failure, run `npx --yes tare-mcp@0.7.0 --strict --budget 40000` from the same project directory. For a [two-tool example](https://github.com/nishantmodak/tare-mcp/tree/v0.7.0/examples/live-stdio) without credentials, run these commands in a fresh directory.
 
 ```bash
-npm install --no-save --ignore-scripts tare-mcp@0.6.0
+npm install --no-save --ignore-scripts tare-mcp@0.7.0
 cd node_modules/tare-mcp/examples/live-stdio
 node ../../dist/cli.js --strict --budget 40000
 ```
@@ -945,6 +1022,20 @@ Options:
 ```
 
 ```txt
+Usage: tare-mcp compare [options]
+
+Compare upfront token costs across server-provided tool catalogs.
+
+Options:
+  --standard <file>             Standard full-access baseline.
+  --read-only <file>            Standard read-only profile.
+  --code-mode <file>            Code mode full-access profile.
+  --code-mode-read-only <file>  Code mode read-only profile.
+  --live                        Inspect the supplied trusted MCP configs,
+                                including running commands.
+```
+
+```txt
 Usage: tare-mcp diff [options] [base-report] [head-report]
 
 Compare two tare-mcp JSON reports without inspecting MCP servers.
@@ -985,12 +1076,13 @@ Completed:
 - [x] Programmatic JSON reports compatible with `tare-mcp diff`
 - [x] Claude Code hook (`tare-mcp hook`) for OTLP telemetry on session end
 - [x] Per-tool token breakdowns with `tare-mcp explain`
+- [x] Ranked optimization suggestions in the CLI, Node.js and GitHub Action
+- [x] Standard and code mode comparisons with independent read-only variants
 - [x] Strict CI checks, GitHub Action and SVG token budget badges
 - [x] Cached Claude connector and plugin MCP config discovery
 
 Next:
 
-- [ ] Evaluate standard and code mode tool lists, each with full or read-only access, using server-provided profiles
 - [ ] Context budget config file (`tare.config.json`)
 
 Later:

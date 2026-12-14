@@ -1,3 +1,4 @@
+import type { Optimization } from "./recommendations.js";
 import type { ToolBreakdown } from "./explain.js";
 import type { Confidence, InspectionMode, ReportTransportKind } from "../inspectors/types.js";
 
@@ -84,6 +85,7 @@ export type TareReport = {
     }>;
   }>;
   overlapClusters: OverlapCluster[];
+  optimizations?: Optimization[];
   recommendations: Array<{
     type: string;
     message: string;
@@ -92,6 +94,7 @@ export type TareReport = {
   metadata: {
     staticOnly: boolean;
     inspectionMode: "live default" | "static-only" | "programmatic";
+    optimizationTokenizer?: "claude" | "openai";
     budgetExceeded?: boolean;
     strictFailures?: string[];
     budgetTokens?: number;

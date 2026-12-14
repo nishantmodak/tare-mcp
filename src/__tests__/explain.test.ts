@@ -26,7 +26,8 @@ describe("tool explanations", () => {
     const report = await measureTools([tool], { explain: true, budget: 1 });
     expect(normal.servers[0].tools[0]).not.toHaveProperty("breakdown");
     expect(report.summary).toEqual(normal.summary);
-    expect(report.metadata).toEqual(normal.metadata);
+    expect(report.metadata).toEqual({ ...normal.metadata, optimizationTokenizer: "claude" });
+    expect(normal.optimizations).toBeUndefined();
     const parsed = TareReportSchema.parse(JSON.parse(JSON.stringify(report)));
     const detail = parsed.servers[0].tools[0];
     const { fields, schemaContributors } = detail.breakdown!;
@@ -42,6 +43,26 @@ describe("tool explanations", () => {
     expect(schemaContributors).toHaveLength(3);
     expect(schemaContributors[0].path).toBe("/inputSchema/properties/a~0~1b/items/enum");
     expect(JSON.stringify(report)).not.toContain("private-");
+  });
+
+  it("ranks one actionable section per tool and omits small edits", async () => {
+    const report = await measureTools(
+      [
+        { name: "tiny", description: "Ping." },
+        { name: "verbose", description: "example ".repeat(110) },
+        tool
+      ],
+      { explain: true }
+    );
+    const suggestions = report.optimizations!;
+    expect(suggestions.map((s) => s.tool)).toEqual(["query", "verbose"]);
+    expect(suggestions[0].path).toBe("/inputSchema/properties/a~0~1b/items/enum");
+    expect(suggestions[0].message).toContain("lookup");
+    expect(suggestions[1].path).toBe("/description");
+    expect(suggestions[0].estimatedTokens.claude).toBeGreaterThan(
+      suggestions[1].estimatedTokens.claude
+    );
+    expect(TareReportSchema.parse(report).optimizations).toEqual(suggestions);
   });
 
   it("rejects a non-boolean API option", async () => {

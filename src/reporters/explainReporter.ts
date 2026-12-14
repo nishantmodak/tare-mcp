@@ -82,6 +82,18 @@ export function renderExplanation(
       }
     }
   }
+  const names = new Set(selected.map((tool) => tool.name));
+  const suggestions =
+    report.optimizations?.filter((item) => names.has(`${item.server}.${item.tool}`)) ?? [];
+  if (suggestions.length) {
+    lines.push("", "Where to trim first (current costs, savings depend on the edit)");
+    for (const item of suggestions) {
+      lines.push(
+        `  ${item.server}.${item.tool} ${JSON.stringify(item.path).slice(1, -1)}  ~${format(item.estimatedTokens[key])} tokens`,
+        `    ${item.message}`
+      );
+    }
+  }
   lines.push("", "Field estimates use local token weights scaled to each tool total.");
   return lines.join("\n") + "\n";
 }

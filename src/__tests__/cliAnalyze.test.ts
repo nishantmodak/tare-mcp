@@ -14,6 +14,57 @@ type CliResult = {
 describe("tare-mcp analyze CLI", () => {
   const live = { command: process.execPath, args: [fixturePath("fakeStdioServer.mjs")] };
 
+  it("only launches supplied configs with compare --live and ignores ambient config", async () => {
+    const home = await tempDir();
+    try {
+      await writeConfig(home.path, { unrelated: { command: "missing-mcp" } });
+      await writeFile(path.join(home.path, "base.json"), JSON.stringify({ mcpServers: { live } }));
+      await writeFile(
+        path.join(home.path, "empty.json"),
+        JSON.stringify({ mcpServers: { live: { ...live, args: [...live.args, "--empty"] } } })
+      );
+      const args = ["compare", "--standard", "base.json", "--read-only", "empty.json", "--json"];
+      const offline = await runCli(args, home.path);
+      expect(offline.code).toBe(1);
+      expect(offline.stderr).toContain("Use --live");
+      expect(offline.stderr).not.toContain("Inspecting");
+      const result = await runCli([...args, "--strict", "--live"], home.path);
+      expect(result.code).toBe(1);
+      const { profiles } = JSON.parse(result.stdout);
+      expect(profiles[0]).toMatchObject({ tools: 2, reason: null });
+      expect(profiles[1]).toMatchObject({ tools: 0, delta: null, tokens: null });
+      expect(result.stderr).not.toContain("unrelated");
+    } finally {
+      await home.cleanup();
+    }
+  }, 15000);
+
+  it("compares snapshots offline and emits JSON on budget failure", async () => {
+    const home = await tempDir();
+    try {
+      await writeFile(
+        path.join(home.path, "snapshot.json"),
+        JSON.stringify({ tools: [{ name: "read", inputSchema: { type: "object" } }] })
+      );
+      const args = ["compare", "--standard", "snapshot.json", "--code-mode", "snapshot.json"];
+      const result = await runCli(
+        ["--json", ...args, "--budget", "1", "--tokenizer", "openai"],
+        home.path
+      );
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        passed: false,
+        tokenizer: "openai",
+        profiles: [{ budgetExceeded: true }, { delta: 0 }]
+      });
+      const conflict = await runCli([...args, "--live", "--no-exec"], home.path);
+      expect(conflict.code).toBe(1);
+      expect(conflict.stderr).toContain("conflicts");
+    } finally {
+      await home.cleanup();
+    }
+  }, 10000);
+
   it("ranks tools and explains only the selected name in human output", async () => {
     const home = await tempDir();
     try {

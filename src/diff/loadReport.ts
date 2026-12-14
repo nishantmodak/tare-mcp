@@ -102,6 +102,17 @@ export const TareReportSchema: z.ZodType<TareReport> = z
         .passthrough()
     ),
     overlapClusters: z.array(OverlapClusterSchema),
+    optimizations: z
+      .array(
+        z.object({
+          server: z.string(),
+          tool: z.string(),
+          path: z.string(),
+          estimatedTokens: TokenTotalsSchema,
+          message: z.string()
+        })
+      )
+      .optional(),
     recommendations: z.array(
       z
         .object({
@@ -115,6 +126,7 @@ export const TareReportSchema: z.ZodType<TareReport> = z
       .object({
         staticOnly: z.boolean(),
         inspectionMode: z.enum(["live default", "static-only", "programmatic"]),
+        optimizationTokenizer: z.enum(["claude", "openai"]).optional(),
         budgetExceeded: z.boolean().optional(),
         strictFailures: z.array(z.string()).optional(),
         budgetTokens: z.number().optional(),

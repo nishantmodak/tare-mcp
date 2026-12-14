@@ -1,6 +1,6 @@
 # Releasing tare-mcp
 
-Use this checklist for npm releases.
+Use this checklist for npm and GitHub Marketplace releases.
 
 ## Trusted publisher
 
@@ -14,17 +14,17 @@ The npm package must have a GitHub Actions trusted publisher configured with the
 
 The workflow uses GitHub OIDC and does not require an `NPM_TOKEN` secret.
 
-## Patch release
+## Prepare the release PR
 
-1. Update versions:
+1. Choose the next version. Use `minor` for new features or `patch` for fixes.
 
    ```bash
-   npm version patch --no-git-tag-version
+   npm version minor --no-git-tag-version
    ```
 
-2. Ensure `src/version.ts` matches `package.json`.
+2. Match `src/version.ts` to `package.json`, update the changelog and check the README commands and Action pins.
 
-3. Run release checks:
+3. Run the release checks.
 
    ```bash
    pnpm test
@@ -35,30 +35,27 @@ The workflow uses GitHub OIDC and does not require an `NPM_TOKEN` secret.
    npm pack --dry-run
    ```
 
-4. Commit and push:
+4. Install the tarball from `npm pack` in a clean directory. Check the installed CLI version and try the examples. Push the changes to the release PR and confirm both Node jobs pass.
+
+## After merge
+
+1. Tag the reviewed merge commit. Replace the placeholders with the intended version and commit.
 
    ```bash
-   git add package.json src/version.ts
-   git commit -m "chore: release x.y.z"
-   git push
-   ```
-
-5. Create the GitHub release. This triggers `.github/workflows/publish-npm.yml`:
-
-   ```bash
-   git tag vx.y.z
+   git tag vx.y.z <merge-sha>
    git push origin vx.y.z
-   gh release create vx.y.z --title "tare-mcp vx.y.z" --notes "..."
    ```
 
-6. Watch the publish workflow:
+2. Create the GitHub release from that tag. Include the highlights, upgrade notes and tested commands. Enable Marketplace publishing and review both categories. If the release already exists, edit that release to update the listing. Creating the release triggers `.github/workflows/publish-npm.yml`.
+
+3. Verify the publish workflow for the new tag.
 
    ```bash
    gh run list --workflow publish-npm.yml --limit 1
    gh run watch <run-id> --exit-status
    ```
 
-7. Verify npm:
+4. Verify npm and confirm the public Marketplace listing shows the intended version and README.
 
    ```bash
    npm view tare-mcp version
