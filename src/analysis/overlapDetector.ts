@@ -1,48 +1,12 @@
 import type { AnalyzedTool, OverlapCluster } from "./types.js";
 
-class TfIdf {
-  private docs: string[][] = [];
+type Signal = OverlapCluster["signals"][number];
 
-  addDocument(tokens: string[], _id?: number): void {
-    this.docs.push(tokens);
-  }
-
-  listTerms(index: number): Array<{ term: string; tfidf: number }> {
-    const doc = this.docs[index] ?? [];
-    const n = this.docs.length;
-
-    const tf = new Map<string, number>();
-    for (const term of doc) {
-      tf.set(term, (tf.get(term) ?? 0) + 1);
-    }
-
-    const df = new Map<string, number>();
-    for (const d of this.docs) {
-      for (const term of new Set(d)) {
-        df.set(term, (df.get(term) ?? 0) + 1);
-      }
-    }
-
-    const result: Array<{ term: string; tfidf: number }> = [];
-    for (const [term, count] of tf) {
-      const termTf = count / doc.length;
-      const idf = 1 + Math.log(n / (1 + (df.get(term) ?? 0)));
-      result.push({ term, tfidf: termTf * idf });
-    }
-    return result.sort((a, b) => b.tfidf - a.tfidf);
-  }
-}
-
-type Signal = "tfidf" | "intent-heuristic";
-
-type Edge = {
-  from: number;
-  to: number;
+type Intent = {
   score: number;
-  signals: Set<Signal>;
   reason: string;
   label: string;
-  verb?: VerbBucket;
+  verb: VerbBucket;
 };
 
 const STOPWORDS = new Set([
@@ -131,36 +95,39 @@ function buckets(tokens: string[]): {
   return { verbs, nouns };
 }
 
-function vectorFromTerms(terms: Array<{ term: string; tfidf: number }>): Map<string, number> {
-  return new Map(terms.map((term) => [term.term, term.tfidf]));
+type Vector = { weights: Map<string, number>; norm: number };
+
+function buildVectors(documents: string[][]): Vector[] {
+  // Document frequencies are corpus-wide. Compute them once, then reuse each
+  // vector's norm for every cross-server comparison.
+  const frequencies = new Map<string, number>();
+  const counts = documents.map((tokens) => {
+    const terms = new Map<string, number>();
+    for (const term of tokens) terms.set(term, (terms.get(term) ?? 0) + 1);
+    for (const term of terms.keys()) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
+    return terms;
+  });
+  return counts.map((terms, index) => {
+    const weights = new Map<string, number>();
+    for (const [term, count] of terms) {
+      const idf = 1 + Math.log(documents.length / (1 + (frequencies.get(term) ?? 0)));
+      weights.set(term, (count / documents[index].length) * idf);
+    }
+    // Preserve the summation order used by existing diff baselines.
+    const sorted = new Map([...weights].sort((a, b) => b[1] - a[1]));
+    let squared = 0;
+    for (const value of sorted.values()) squared += value * value;
+    return { weights: sorted, norm: Math.sqrt(squared) };
+  });
 }
 
-function cosineSimilarity(a: Map<string, number>, b: Map<string, number>): number {
+function cosineSimilarity(a: Vector, b: Vector): number {
+  if (!a.norm || !b.norm) return 0;
   let dot = 0;
-  let aNorm = 0;
-  let bNorm = 0;
-
-  for (const value of a.values()) {
-    aNorm += value * value;
+  for (const [term, value] of a.weights) {
+    dot += value * (b.weights.get(term) ?? 0);
   }
-
-  for (const value of b.values()) {
-    bNorm += value * value;
-  }
-
-  for (const [term, value] of a) {
-    dot += value * (b.get(term) ?? 0);
-  }
-
-  if (aNorm === 0 || bNorm === 0) {
-    return 0;
-  }
-
-  return dot / (Math.sqrt(aNorm) * Math.sqrt(bNorm));
-}
-
-function intersection<T>(a: Set<T>, b: Set<T>): T[] {
-  return [...a].filter((value) => b.has(value));
+  return dot / (a.norm * b.norm);
 }
 
 function labelFor(verb?: VerbBucket, noun?: NounBucket): string {
@@ -195,32 +162,25 @@ function recommendationFor(label: string, verb?: VerbBucket): string {
   return "Create task-specific profiles.";
 }
 
-function intentEdge(
-  left: AnalyzedTool,
-  right: AnalyzedTool,
-  leftBuckets: ReturnType<typeof buckets>,
-  rightBuckets: ReturnType<typeof buckets>
-): Pick<Edge, "score" | "signals" | "reason" | "label" | "verb"> | undefined {
-  const sharedVerbs = intersection(leftBuckets.verbs, rightBuckets.verbs);
-  const sharedNouns = intersection(leftBuckets.nouns, rightBuckets.nouns);
-
-  if (sharedVerbs.includes("search")) {
+function sharedIntent(
+  left: ReturnType<typeof buckets>,
+  right: ReturnType<typeof buckets>
+): Intent | undefined {
+  const common = (verb: VerbBucket) => left.verbs.has(verb) && right.verbs.has(verb);
+  if (common("search")) {
     return {
       score: 0.75,
-      signals: new Set(["intent-heuristic"]),
       reason: "tools share a search intent",
       label: "search intent",
       verb: "search"
     };
   }
 
-  const strongVerb = sharedVerbs.find((verb) => verb === "write") ?? sharedVerbs[0];
-  const noun = sharedNouns[0];
-
+  const strongVerb = common("write") ? "write" : common("read") ? "read" : undefined;
+  const noun = NOUN_BUCKETS.find((n) => left.nouns.has(n) && right.nouns.has(n));
   if (strongVerb && noun) {
     return {
       score: 0.7,
-      signals: new Set(["intent-heuristic"]),
       reason: `tools share ${strongVerb} and ${noun} intent buckets`,
       label: labelFor(strongVerb, noun),
       verb: strongVerb
@@ -230,158 +190,104 @@ function intentEdge(
   return undefined;
 }
 
-function mergeLabels(edges: Edge[]): string {
-  const counts = new Map<string, number>();
-  for (const edge of edges) {
-    counts.set(edge.label, (counts.get(edge.label) ?? 0) + 1);
+// Every match from a given left-hand tool ends up in the same component.
+// Aggregate that row as we scan. Merging rows in input order preserves the
+// first reason, signal order and label tie-breaks without storing every edge.
+class Matches {
+  readonly signals = new Set<Signal>();
+  readonly labels = new Map<string, number>();
+  reason?: string;
+  maxScore = 0;
+  hasWrite = false;
+
+  add(similarity: number, textual: boolean, intent?: Intent): void {
+    if (intent) this.signals.add("intent-heuristic");
+    if (textual) this.signals.add("tfidf");
+    this.reason ??=
+      intent?.reason ?? `tool definitions have TF-IDF cosine similarity ${similarity.toFixed(2)}`;
+    this.maxScore = Math.max(this.maxScore, similarity, intent?.score ?? 0);
+    this.hasWrite ||= intent?.verb === "write";
+    const label = intent?.label ?? "similar tools";
+    this.labels.set(label, (this.labels.get(label) ?? 0) + 1);
   }
 
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "similar tools";
+  merge(row: Matches): void {
+    for (const signal of row.signals) this.signals.add(signal);
+    for (const [label, count] of row.labels) {
+      this.labels.set(label, (this.labels.get(label) ?? 0) + count);
+    }
+    this.reason ??= row.reason;
+    this.maxScore = Math.max(this.maxScore, row.maxScore);
+    this.hasWrite ||= row.hasWrite;
+  }
 }
 
-function components(size: number, edges: Edge[]): number[][] {
-  const adjacency = new Map<number, Set<number>>();
-
-  for (const edge of edges) {
-    if (!adjacency.has(edge.from)) {
-      adjacency.set(edge.from, new Set());
-    }
-    if (!adjacency.has(edge.to)) {
-      adjacency.set(edge.to, new Set());
-    }
-    adjacency.get(edge.from)?.add(edge.to);
-    adjacency.get(edge.to)?.add(edge.from);
+function root(parents: number[], index: number): number {
+  while (parents[index] !== index) {
+    parents[index] = parents[parents[index]];
+    index = parents[index];
   }
-
-  const visited = new Set<number>();
-  const found: number[][] = [];
-
-  for (let index = 0; index < size; index += 1) {
-    if (visited.has(index) || !adjacency.has(index)) {
-      continue;
-    }
-
-    const stack = [index];
-    const component: number[] = [];
-    visited.add(index);
-
-    while (stack.length > 0) {
-      const current = stack.pop();
-      if (current === undefined) {
-        continue;
-      }
-
-      component.push(current);
-      for (const next of adjacency.get(current) ?? []) {
-        if (!visited.has(next)) {
-          visited.add(next);
-          stack.push(next);
-        }
-      }
-    }
-
-    if (component.length > 1) {
-      found.push(component);
-    }
-  }
-
-  return found;
+  return index;
 }
 
 export class OverlapDetector {
   constructor(private readonly threshold = 0.42) {}
 
   detect(tools: AnalyzedTool[]): OverlapCluster[] {
-    if (tools.length < 2) {
-      return [];
-    }
+    if (tools.length < 2 || tools.every((tool) => tool.server === tools[0].server)) return [];
 
     const tokenized = tools.map(tokensForTool);
     const bucketed = tokenized.map(buckets);
-    const tfidf = new TfIdf();
-    for (const [index, tokens] of tokenized.entries()) {
-      tfidf.addDocument(tokens, index);
-    }
-
-    const vectors = tools.map((_tool, index) => vectorFromTerms(tfidf.listTerms(index)));
-    const edges: Edge[] = [];
+    const vectors = buildVectors(tokenized);
+    const parents = tools.map((_, index) => index);
+    const rows = tools.map(() => new Matches());
 
     for (let left = 0; left < tools.length; left += 1) {
       for (let right = left + 1; right < tools.length; right += 1) {
-        if (tools[left]?.server === tools[right]?.server) {
-          continue;
-        }
-
-        const similarity = cosineSimilarity(
-          vectors[left] ?? new Map(),
-          vectors[right] ?? new Map()
-        );
-        const heuristic = intentEdge(
-          tools[left] as AnalyzedTool,
-          tools[right] as AnalyzedTool,
-          bucketed[left] as ReturnType<typeof buckets>,
-          bucketed[right] as ReturnType<typeof buckets>
-        );
-
-        if (similarity >= this.threshold || heuristic) {
-          const signals = new Set<Signal>(heuristic?.signals);
-          if (similarity >= this.threshold) {
-            signals.add("tfidf");
-          }
-
-          edges.push({
-            from: left,
-            to: right,
-            score: Math.max(similarity, heuristic?.score ?? 0),
-            signals,
-            reason:
-              heuristic?.reason ??
-              `tool definitions have TF-IDF cosine similarity ${similarity.toFixed(2)}`,
-            label: heuristic?.label ?? "similar tools",
-            verb: heuristic?.verb
-          });
-        }
+        if (tools[left].server === tools[right].server) continue;
+        const similarity = cosineSimilarity(vectors[left], vectors[right]);
+        const intent = sharedIntent(bucketed[left], bucketed[right]);
+        const textual = similarity >= this.threshold;
+        if (!textual && !intent) continue;
+        rows[left].add(similarity, textual, intent);
+        const a = root(parents, left);
+        const b = root(parents, right);
+        if (a !== b) parents[b] = a;
       }
     }
 
-    return components(tools.length, edges)
-      .map((component) => {
-        const componentEdges = edges.filter(
-          (edge) => component.includes(edge.from) && component.includes(edge.to)
-        );
-        const signals = new Set<Signal>();
-        for (const edge of componentEdges) {
-          for (const signal of edge.signals) {
-            signals.add(signal);
-          }
-        }
+    const groups = new Map<number, { members: AnalyzedTool[]; matches: Matches }>();
+    for (const [index, tool] of tools.entries()) {
+      const key = root(parents, index);
+      let group = groups.get(key);
+      if (!group) {
+        group = { members: [], matches: new Matches() };
+        groups.set(key, group);
+      }
+      group.members.push(tool);
+      group.matches.merge(rows[index]);
+    }
 
-        const label = mergeLabels(componentEdges);
-        const maxScore = Math.max(...componentEdges.map((edge) => edge.score));
-        const reason = componentEdges[0]?.reason ?? "tools appear similar";
-        const verb = componentEdges.some((edge) => edge.verb === "write") ? "write" : undefined;
-
+    return [...groups.values()]
+      .filter((group) => group.members.length > 1)
+      .map(({ members, matches }) => {
+        const label = [...matches.labels].sort((a, b) => b[1] - a[1])[0][0];
         return {
           label,
-          score: Number(maxScore.toFixed(2)),
-          reason,
-          signals: [...signals],
-          tools: component
-            .map((index) => tools[index] as AnalyzedTool)
+          score: Number(matches.maxScore.toFixed(2)),
+          reason: matches.reason!,
+          signals: [...matches.signals],
+          tools: members
             .sort((a, b) => `${a.server}.${a.name}`.localeCompare(`${b.server}.${b.name}`))
-            .map((tool) => ({
-              server: tool.server,
-              name: tool.name,
-              description: tool.description,
-              estimatedTokens: {
-                claude: tool.estimatedTokens.claude,
-                openaiCl100k: tool.estimatedTokens.openaiCl100k
-              }
+            .map(({ server, name, description, estimatedTokens }) => ({
+              server,
+              name,
+              description,
+              estimatedTokens: { ...estimatedTokens }
             })),
-          recommendation: recommendationFor(label, verb)
+          recommendation: recommendationFor(label, matches.hasWrite ? "write" : undefined)
         } satisfies OverlapCluster;
       })
-      .filter((cluster) => new Set(cluster.tools.map((tool) => tool.server)).size > 1)
       .sort((a, b) => b.score - a.score || b.tools.length - a.tools.length)
       .slice(0, 10);
   }
