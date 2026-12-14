@@ -3,12 +3,12 @@ import { TareReportSchema } from "../diff/loadReport.js";
 import { readUtf8 } from "../utils/fs.js";
 import { measureTools } from "./measureTools.js";
 
-export async function loadProfile(path: string) {
+export async function loadProfile(path: string, label = path) {
   let value: unknown;
   try {
     value = JSON.parse(await readUtf8(path));
   } catch {
-    throw new Error(`Cannot read profile JSON from ${path}.`);
+    throw new Error(`Cannot read profile JSON from ${label}.`);
   }
   const report = TareReportSchema.safeParse(value);
   if (report.success) return report.data;
@@ -16,12 +16,12 @@ export async function loadProfile(path: string) {
   const catalog = ListToolsResultSchema.safeParse(value);
   if (!catalog.success || catalog.data.tools.some((tool) => !tool.name.trim())) {
     throw new Error(
-      `Expected a tare-mcp report or complete tools/list result in ${path}. Use --live only for trusted MCP configs.`
+      `Expected a tare-mcp report or complete tools/list result in ${label}. Use --live only for trusted MCP configs.`
     );
   }
   if (catalog.data.nextCursor !== undefined) {
     throw new Error(
-      `Expected a complete tools/list result in ${path}. Combine all pages before comparing.`
+      `Expected a complete tools/list result in ${label}. Combine all pages before comparing.`
     );
   }
   return measureTools(catalog.data.tools);

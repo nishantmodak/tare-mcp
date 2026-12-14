@@ -4,6 +4,12 @@ function signed(n: number) {
   return (n > 0 ? "+" : "") + n.toLocaleString("en-US");
 }
 
+export function profileChange(row: ProfileComparison["profiles"][number]): string {
+  if (row.delta === null || row.deltaPercent === null) return "—";
+  if (row.profile === "standard") return "baseline";
+  return `${signed(row.delta)} (${signed(row.deltaPercent)}%)`;
+}
+
 export function renderComparison(report: ProfileComparison): string {
   const lines = [
     `tare-mcp compare — ${report.tokenizer === "openai" ? "OpenAI cl100k" : "Claude"} token estimates`,
@@ -11,15 +17,9 @@ export function renderComparison(report: ProfileComparison): string {
     "Profile                  Tools     Tokens   Change from standard"
   ];
   for (const row of report.profiles) {
-    const change =
-      row.delta === null || row.deltaPercent === null
-        ? "—"
-        : row.profile === "standard"
-          ? "baseline"
-          : `${signed(row.delta)} (${signed(row.deltaPercent)}%)`;
     const note = row.reason
       ? `Incomplete — ${row.reason}`
-      : change + (row.budgetExceeded ? "  OVER BUDGET" : "");
+      : profileChange(row) + (row.budgetExceeded ? "  OVER BUDGET" : "");
     lines.push(
       `${profileLabels[row.profile].padEnd(23)} ${String(row.tools).padStart(6)} ${(row.tokens?.toLocaleString("en-US") ?? "—").padStart(10)}   ${note}`
     );

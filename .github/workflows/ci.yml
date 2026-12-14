@@ -48,6 +48,26 @@ jobs:
             --code-mode code-mode.json --code-mode-read-only code-mode-read-only.json > "$RUNNER_TEMP/profiles.json"
           jq -e '.passed and ([.profiles[].tools] == [5, 3, 2, 2]) and (.profiles[1].delta < 0)' "$RUNNER_TEMP/profiles.json"
 
+      - name: Compare the same profiles with the GitHub Action
+        id: profiles
+        uses: ./
+        with:
+          working-directory: examples/profiles
+          compare: "true"
+          live: "true"
+          standard: standard.json
+          read-only: read-only.json
+          code-mode: code-mode.json
+          code-mode-read-only: code-mode-read-only.json
+
+      - name: Verify comparison matches the built CLI
+        env:
+          REPORT: ${{ steps.profiles.outputs.report }}
+          TOKENS: ${{ steps.profiles.outputs.tokens }}
+        run: |
+          diff -u "$RUNNER_TEMP/profiles.json" "$REPORT"
+          jq -e --arg tokens "$TOKENS" '(.profiles[0].tokens | tostring) == $tokens' "$REPORT"
+
       - name: Generate a baseline with the built CLI
         working-directory: examples/live-stdio
         run: node ../../dist/cli.js --strict --json > baseline.json
@@ -71,3 +91,23 @@ jobs:
           jq -e --arg tokens "$TOKENS" '.summary.tools == 2 and (.summary.estimatedTokens.claude | tostring) == $tokens' "$REPORT"
           jq -e '.optimizations[0].tool == "summarize_text" and .servers[0].tools[0].breakdown.fields.inputSchema.claude > 0' "$REPORT"
           git diff --exit-code -- examples/live-stdio/tare-budget.svg
+          cp "$REPORT" examples/live-stdio/explained.json
+
+      - name: Compare saved reports offline with cl100k
+        id: saved
+        uses: ./
+        with:
+          working-directory: examples/live-stdio
+          compare: "true"
+          standard: baseline.json
+          read-only: explained.json
+          tokenizer: openai
+
+      - name: Verify explanations leave the same catalog's measurements unchanged
+        env:
+          REPORT: ${{ steps.saved.outputs.report }}
+          TOKENS: ${{ steps.saved.outputs.tokens }}
+        run: |
+          expected=$(jq -r '.summary.estimatedTokens.openaiCl100k' examples/live-stdio/baseline.json)
+          test "$TOKENS" = "$expected"
+          jq -e '.passed and .tokenizer == "openai" and (.profiles | length == 2) and .profiles[1].delta == 0' "$REPORT"

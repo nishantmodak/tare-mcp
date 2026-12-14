@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 
 const { summary, metadata, optimizations } = JSON.parse(readFileSync(process.argv[2], "utf8"));
-const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, TOKENIZER } = process.env;
+const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, TARE_INPUT_TOKENIZER } = process.env;
 
 // The default summary only reports counts and fixed CLI messages.
 const lines = ["### tare-mcp inspection", ""];
@@ -13,7 +13,7 @@ if (metadata.strictFailures.length) {
   );
   process.exitCode = 1;
 } else {
-  const openai = TOKENIZER === "openai";
+  const openai = TARE_INPUT_TOKENIZER === "openai";
   const tokens = summary.estimatedTokens[openai ? "openaiCl100k" : "claude"];
   const budget = metadata.budgetTokens ? ` / ${metadata.budgetTokens.toLocaleString("en-US")}` : "";
   const estimate = `~${tokens.toLocaleString("en-US")}${budget} ${openai ? "OpenAI cl100k" : "Claude"} tokens`;

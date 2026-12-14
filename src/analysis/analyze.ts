@@ -48,14 +48,33 @@ function toolPayload(
   };
 }
 
-export async function analyzeServers(
+export function analyzeServers(
   inspectedServers: InspectedServer[],
   tokenEstimator: TokenEstimator,
   options: AnalyzeOptions
 ): Promise<TareReport> {
+  return analyze(inspectedServers, tokenEstimator, options, "full");
+}
+
+// Comparisons need the same counts and validation data as full reports,
+// but never consume cross-server overlaps or recommendations.
+export function measureProfile(
+  inspectedServers: InspectedServer[],
+  tokenEstimator: TokenEstimator,
+  options: AnalyzeOptions
+): Promise<TareReport> {
+  return analyze(inspectedServers, tokenEstimator, options, "comparison");
+}
+
+async function analyze(
+  inspectedServers: InspectedServer[],
+  tokenEstimator: TokenEstimator,
+  options: AnalyzeOptions,
+  mode: "full" | "comparison"
+): Promise<TareReport> {
+  const liveToolsForOverlap: AnalyzedTool[] = [];
   const warnings = [...(options.warnings ?? [])];
   const analyzedServers: TareReport["servers"] = [];
-  const liveToolsForOverlap: AnalyzedTool[] = [];
 
   for (const server of inspectedServers) {
     const metadataEstimate = await tokenEstimator.count(serverMetadata(server));
@@ -94,7 +113,10 @@ export async function analyzeServers(
           : {})
       });
 
-      if (server.inspectionMode === "live" || server.inspectionMode === "programmatic") {
+      if (
+        mode === "full" &&
+        (server.inspectionMode === "live" || server.inspectionMode === "programmatic")
+      ) {
         liveToolsForOverlap.push(analyzedTool);
       }
     }
@@ -128,8 +150,6 @@ export async function analyzeServers(
     (sum, server) => sum + server.estimatedTokens.openaiCl100k,
     0
   );
-  const overlapClusters = new OverlapDetector().detect(liveToolsForOverlap);
-
   const report: TareReport = {
     version: VERSION,
     generatedAt: new Date().toISOString(),
@@ -162,7 +182,7 @@ export async function analyzeServers(
       ).length
     },
     servers: analyzedServers,
-    overlapClusters,
+    overlapClusters: [],
     recommendations: [],
     warnings,
     metadata: {
@@ -171,7 +191,9 @@ export async function analyzeServers(
         options.inspectionMode ?? (options.staticOnly ? "static-only" : "live default")
     }
   };
+  if (mode === "comparison") return report;
 
+  report.overlapClusters = new OverlapDetector().detect(liveToolsForOverlap);
   report.recommendations = buildRecommendations(report);
   if (options.explain) {
     report.optimizations = rankOptimizations(report, options.tokenizer);

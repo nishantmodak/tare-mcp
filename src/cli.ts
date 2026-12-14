@@ -1,9 +1,15 @@
 import { Command } from "commander";
 import { z } from "zod";
-import { compareProfiles, profiles, type ProfileInputs } from "./analysis/compare.js";
+import {
+  compareProfiles,
+  profileLabels,
+  profiles,
+  type Profile,
+  type ProfileInputs
+} from "./analysis/compare.js";
 import { loadProfile } from "./api/loadProfile.js";
 import { inspectionFailures } from "./analysis/inspectionFailures.js";
-import { analyzeServers } from "./analysis/analyze.js";
+import { analyzeServers, measureProfile } from "./analysis/analyze.js";
 import type { TareReport } from "./analysis/types.js";
 import { discoverConfigs, discoverProjectConfigs } from "./discovery/discoverConfigs.js";
 import { discoverSessionServers, mergeSessionServers } from "./discovery/discoverSessionServers.js";
@@ -111,32 +117,28 @@ function printInspectionWarning(server: string, inspected: InspectedServer): voi
 
 async function inspectServer(
   server: NormalizedServer,
-  options: CliOptions
+  options: CliOptions,
+  quiet: boolean
 ): Promise<InspectedServer> {
   if (options.noExec) {
     return createStaticInspection(server);
   }
 
+  let inspected: InspectedServer;
   if (server.transport === "stdio") {
-    status(`Inspecting ${server.name} via stdio...`);
-    const inspected = await inspectStdioServer(server, { timeoutMs: options.timeout });
-    printInspectionWarning(server.name, inspected);
-    return inspected;
+    if (!quiet) status(`Inspecting ${server.name} via stdio...`);
+    inspected = await inspectStdioServer(server, { timeoutMs: options.timeout });
+  } else if (server.transport === "streamable-http" || server.transport === "http") {
+    if (!quiet) status(`Inspecting ${server.name} via streamable-http...`);
+    inspected = await inspectStreamableHttpServer(server, { timeoutMs: options.timeout });
+  } else {
+    inspected = createStaticInspection(server, "fallback-static-insufficient", [
+      `${server.transport ?? "unknown"} transport is unsupported.`,
+      "Static fallback cannot see actual tool definitions.",
+      "Run again with a stdio or Streamable HTTP MCP server config."
+    ]);
   }
-
-  if (server.transport === "streamable-http" || server.transport === "http") {
-    status(`Inspecting ${server.name} via streamable-http...`);
-    const inspected = await inspectStreamableHttpServer(server, { timeoutMs: options.timeout });
-    printInspectionWarning(server.name, inspected);
-    return inspected;
-  }
-
-  const inspected = createStaticInspection(server, "fallback-static-insufficient", [
-    `${server.transport ?? "unknown"} transport is unsupported.`,
-    "Static fallback cannot see actual tool definitions.",
-    "Run again with a stdio or Streamable HTTP MCP server config."
-  ]);
-  printInspectionWarning(server.name, inspected);
+  if (!quiet) printInspectionWarning(server.name, inspected);
   return inspected;
 }
 
@@ -160,8 +162,10 @@ async function inspectConfigs(
   const inspectedServers: InspectedServer[] = [];
   // Fail before any configured process or endpoint runs on invalid CI input.
   if (!requireComplete || !warnings.length) {
+    // Keep server names and headers out of machine-readable comparison logs.
+    const quiet = mode === "compare" && options.json;
     for (const server of servers) {
-      inspectedServers.push(await inspectServer(server, options));
+      inspectedServers.push(await inspectServer(server, options, quiet));
     }
   }
 
@@ -175,7 +179,8 @@ async function inspectConfigs(
     process.env.TARE_CLAUDE_TOKENIZER === "api" || process.env.TARE_CLAUDE_TOKENIZER === "local"
       ? process.env.TARE_CLAUDE_TOKENIZER
       : undefined;
-  const report = await analyzeServers(
+  const analyze = mode === "compare" ? measureProfile : analyzeServers;
+  const report = await analyze(
     allInspectedServers,
     new TokenEstimator({
       claudeTokenizerMode: envClaudeTokenizer ?? options.claudeTokenizer,
@@ -193,7 +198,7 @@ async function inspectConfigs(
       warnings
     }
   );
-  // Token warnings are emitted during analyzeServers while payloads are counted.
+  // Token warnings are emitted while payloads are counted.
   // Append them after analysis so JSON/human reports include opt-in API fallback notices.
   report.warnings.push(...tokenWarnings);
   return report;
@@ -221,16 +226,16 @@ async function runCompare(
   if (!files.live && options.claudeTokenizer === "api") {
     throw new UsageError("Offline comparison uses saved estimates or local token counts.");
   }
-  const read = async (name: string) => {
+  const read = async (profile: Profile, name: string) => {
     const path = expandHome(name);
     return files.live
       ? inspectConfigs({ paths: [path], warnings: [] }, options, "compare")
-      : loadProfile(path);
+      : loadProfile(path, options.json ? profileLabels[profile] : undefined);
   };
-  const reports: ProfileInputs<TareReport> = { standard: await read(files.standard) };
+  const reports: ProfileInputs<TareReport> = { standard: await read("standard", files.standard) };
   for (const profile of profiles) {
     const file = files[profile];
-    if (profile !== "standard" && file) reports[profile] = await read(file);
+    if (profile !== "standard" && file) reports[profile] = await read(profile, file);
   }
   const result = compareProfiles(reports, options);
   process.stdout.write(
