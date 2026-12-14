@@ -60,6 +60,7 @@ export class TokenEstimator {
   private readonly anthropicQueue = new PromiseQueue(3);
   private anthropicFailureCount = 0;
   private anthropicRetryAt = 0;
+  private emittedCl100kWarning = false;
   private emittedMissingKeyWarning = false;
   private emittedDisabledWarning = false;
   private emittedApiFailureWarning = false;
@@ -70,6 +71,11 @@ export class TokenEstimator {
     const openaiCl100k = await this.cache.getOrSet("openai-cl100k", text, () =>
       this.openAiCounter.count(text)
     );
+
+    if (openaiCl100k.warning && !this.emittedCl100kWarning) {
+      this.options.onWarning?.(openaiCl100k.warning);
+      this.emittedCl100kWarning = true;
+    }
 
     const claude = await this.cache.getOrSet(
       `claude:${this.options.claudeTokenizerMode}`,
@@ -159,7 +165,7 @@ export class TokenEstimator {
 
       const body = (await response.json()) as { input_tokens?: number; inputTokens?: number };
       const tokens = body.input_tokens ?? body.inputTokens;
-      if (typeof tokens !== "number" || !Number.isFinite(tokens)) {
+      if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0) {
         throw new Error("Anthropic count_tokens response did not include input_tokens.");
       }
 

@@ -24,13 +24,18 @@ export function normalizeSdkTool(tool: SdkTool): McpToolDefinition {
 
 export async function listAllTools(client: Client): Promise<McpToolDefinition[]> {
   const tools: McpToolDefinition[] = [];
+  const seen = new Set<string>();
   let cursor: string | undefined;
 
   do {
     const result = await client.listTools(cursor ? { cursor } : undefined);
     tools.push(...result.tools.map(normalizeSdkTool));
     cursor = result.nextCursor;
-  } while (cursor);
+    if (cursor !== undefined) {
+      if (!cursor || seen.has(cursor)) throw new Error("Invalid or repeated tools/list cursor.");
+      seen.add(cursor);
+    }
+  } while (cursor !== undefined);
 
   return tools;
 }

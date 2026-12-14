@@ -8,10 +8,16 @@ All notable changes to `tare-mcp` are documented in this file.
 
 ### Added
 
-- Add `tare-mcp explain` and `measureTools(tools, { explain: true })` to attribute each tool's estimated tokens to fields and highlight its largest schema sections. Existing budget totals are unchanged.
+- Add `tare-mcp explain` and `measureTools(tools, { explain: true })` to attribute each tool's estimated tokens to fields and highlight its largest schema sections. Breakdowns reconcile to the full tool estimate.
 - Compare standard and code mode profiles with full or read-only access using `tare-mcp compare` and `compareProfiles()`. Use saved catalogs or reports offline, or opt into trusted live configs with `--live`.
 - Rank suggested edits by current field cost in explained reports. Enable `explain: "true"` in the GitHub Action to include up to three suggestions and their tool names and paths in the job summary.
 - Ship a four-profile stdio example and exercise it in CI. Existing 0.6.0 baselines remain usable.
+
+### Fixed
+
+- Reject incomplete or inconsistent reports in strict CI checks. Stop pagination on repeated cursors and reject malformed snapshots in profile comparisons.
+- Count literal tokenizer markers in descriptions as ordinary text. Regenerate baselines for affected catalogs. Tokenizer fallbacks trigger a warning.
+- Distinguish dotted server and tool names when tracking overlap regressions. Rank budget offenders and schema sections by the selected tokenizer. Keep control characters and malformed JSON excerpts out of displayed report details.
 
 ## [0.6.0] - 2026-12-13
 

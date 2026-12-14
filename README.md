@@ -320,13 +320,13 @@ Field estimates use local token weights scaled to each tool total.
 
 The input schema accounts for 94 of this tool's 182 tokens. The 38 tokens attributed to `maxSentences` are part of those 94. Inspect that property first, then measure again after editing. Removing a field can change how adjacent text tokenizes, so its estimate is only a guide to potential savings.
 
-- Use a fully qualified `server.tool` name or `--top N` to narrow the display. Inspection, budgets and badges still cover the entire project with `--strict`.
+- Use a fully qualified `server.tool` name or `--top N` to narrow the display. If dots in the names make a selector ambiguous, use `explain --json` to see the server and tool names separately. Inspection, budgets and badges still cover the entire project with `--strict`.
 - Use `--json` without display filters to get all tools in the usual [diff-compatible report](#pr-regression-checks). Each tool gains `breakdown.fields` and up to three `breakdown.schemaContributors` with JSON Pointer paths. Paths can reveal property names. The breakdown omits raw schema values.
 - Use `await measureTools(tools, { explain: true })` for the same breakdown in an agent. Normal reports omit it.
 
 **Where to trim first** ranks up to one suggestion per displayed tool by the current cost of its largest actionable section. It checks the description, metadata and top three schema sections, skipping sections below 32 estimated tokens. Look for long examples, repeated constraints and large enums. Keep validation and access controls intact, then rerun your tests and compare the reports.
 
-JSON includes the complete ranked list in `optimizations` with server, tool, path, both estimates and a suggested edit. The CLI records the ranking tokenizer in `metadata.optimizationTokenizer`. The Node API defaults to Claude. Use `rankOptimizations(report, "openai")` on an explained report to rank by cl100k.
+JSON includes the complete ranked list in `optimizations` with server, tool, path, both estimates and a suggested edit. The CLI records the ranking tokenizer in `metadata.optimizationTokenizer`. The Node API defaults to Claude. Use `rankOptimizations(report, "openai")` to rerank the sections retained in an explained report by cl100k. The CLI selects the top three sections using the requested tokenizer.
 
 **How estimates work.** Local cl100k counts weight the description, input and output schemas, annotations, metadata, and the tool name and wrapper. Tare scales those shares to each tool's existing Claude and cl100k estimates. The fields sum to the original totals, and percentages round independently. Even with API-backed Claude counting, field attribution stays local and adds no API requests. Static inspection cannot explain missing definitions.
 
@@ -334,7 +334,7 @@ JSON includes the complete ranked list in `optimizations` with server, tool, pat
 
 A server can expose each tool directly (standard) or offer discovery and execution wrappers (code mode). Either can have full or read-only access. Measure the catalogs your server actually offers. Tare never derives permissions from tool names, adds flags to your server, or executes a tool to test access.
 
-Supply `--standard` and at least one variant. Keep server names and transports identical across profiles so the comparison measures the same set of servers.
+Supply `--standard` and at least one variant. Give each flag exactly one nonempty file path. Keep server names and transports identical across profiles so the comparison measures the same set of servers.
 
 | Exposure | Full access | Read-only access |
 | --- | --- | --- |
@@ -380,7 +380,7 @@ Both code modes list two tools. The read-only version costs seven more tokens he
 - Use `--strict` for live configs or saved live reports. Raw snapshots and programmatic reports cannot pass this check.
 - Use `--budget 40000` to check every supplied profile, including standard. Equality passes. Select `--tokenizer openai` for cl100k or omit it for Claude.
 - Use `--json` for a comparison with `passed` and `profiles[]`. Each row includes the profile, tool count, tokens, signed delta and percentage relative to standard, budget result and any failure reason. Negative values mean a reduction. Keep the original reports for `tare-mcp diff`.
-- Warnings, empty catalogs, partial inspections and inconsistent reports fail comparison. An incomplete row has null tokens and deltas. An incomplete baseline suppresses every delta. Failed comparisons and invalid inputs exit nonzero.
+- Warnings, empty catalogs, partial inspections and inconsistent reports fail comparison. Every server must return at least one tool. A config with parsing warnings is skipped in live comparison to avoid launching a different profile. An incomplete row has null tokens and deltas. An incomplete baseline suppresses every delta. Failed comparisons and invalid inputs exit nonzero.
 
 ```js
 import { compareProfiles, measureTools } from "tare-mcp";
@@ -394,7 +394,7 @@ if (!result.passed) process.exitCode = 1;
 
 ### Upgrading from 0.6.0
 
-Existing CLI commands, budgets, Action outputs and saved diff baselines still work. Upgrade the npm package and pin the Action to the new revision to use the new features. Field breakdowns and ranked suggestions are opt-in. Rerun an inspection with `explain` to produce them because older reports omit the underlying schemas.
+Existing CLI commands, budgets, Action outputs and complete saved diff baselines still work. Strict checks reject duplicate server names, duplicate tools within a server and inconsistent totals. Literal strings such as `<|endoftext|>` now count as ordinary text, so catalogs containing them may need a refreshed baseline. Upgrade the npm package and pin the Action to the new revision to use the new features. Field breakdowns and ranked suggestions are opt-in. Rerun an inspection with `explain` to produce them because older reports omit the underlying schemas.
 
 ## Hosted MCP Quickstart
 
@@ -591,7 +591,7 @@ By default, Claude token counts are local approximations. API-backed Claude toke
 npx tare-mcp --claude-tokenizer api
 ```
 
-That mode requires `ANTHROPIC_API_KEY` and uses Anthropic's `POST /v1/messages/count_tokens` endpoint.
+That mode requires `ANTHROPIC_API_KEY`. It sends tool definitions and server metadata, including command arguments, to Anthropic's `POST /v1/messages/count_tokens` endpoint. Offline profile comparison always stays local.
 
 Environment variables that control tokenization:
 
@@ -612,7 +612,7 @@ Live inspection does execute configured stdio MCP server commands and calls conf
 
 Use `--no-exec` for static-only mode, but note that static-only mode is insufficient for packaged or hosted MCP servers because it cannot see exposed tool schemas.
 
-`tare-mcp` redacts environment variable values and header values in logs, warnings, JSON, and errors.
+Reports omit the configured environment and headers. Tare attempts to redact known credentials from inspection errors. Server-provided descriptions, names, command arguments and schema paths can still contain sensitive data. Review logs and reports before sharing them.
 
 ## Config discovery
 
@@ -674,7 +674,7 @@ The JSON report includes:
 - recommendations
 - warnings
 
-Secrets from env vars and headers are redacted.
+See the [security model](#security-model) before publishing a report.
 
 ## PR regression checks
 
@@ -777,6 +777,7 @@ The check exits with code 1 if any of these conditions apply.
 
 - No project config, no enabled servers, or zero tools across all servers
 - A server falls back to static inspection, or the report contains warnings
+- The report has duplicate server or tool identifiers, invalid live inspection data or inconsistent token totals
 - The selected token estimate exceeds the budget
 
 The JSON report includes `metadata.strictFailures` and, when a budget is set, `metadata.budgetExceeded`. Without `--strict`, incomplete inspections remain advisory.

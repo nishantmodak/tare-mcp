@@ -26,6 +26,16 @@ describe("inspectStdioServer", () => {
     ]);
   });
 
+  it("discards partial catalogs if pagination repeats a cursor", async () => {
+    const result = await inspectStdioServer(
+      stdioServer({ args: [fixturePath("fakeStdioServer.mjs"), "--repeat-cursor"] }),
+      { timeoutMs: 2000 }
+    );
+    expect(result.inspectionMode).toBe("fallback-static-insufficient");
+    expect(result.toolDefinitions).toEqual([]);
+    expect(result.warnings.join(" ")).toContain("repeated tools/list cursor");
+  });
+
   it("falls back on timeout", async () => {
     const result = await inspectStdioServer(
       stdioServer({ args: [fixturePath("fakeStdioServer.mjs"), "--delay"] }),

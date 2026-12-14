@@ -1,3 +1,4 @@
+import { measurementIssue } from "./measurementIssue.js";
 import type { TareReport } from "./types.js";
 
 export const profileLabels = {
@@ -20,64 +21,11 @@ function serverSet(report: TareReport): string {
   return JSON.stringify(report.servers.map((s) => JSON.stringify([s.name, s.transport])).sort());
 }
 
-function incompleteReason(report: TareReport, strict: boolean): string | undefined {
-  const { summary, servers, metadata } = report;
-  if (
-    metadata.staticOnly ||
-    summary.insufficientServers ||
-    servers.some((s) => s.inspectionMode !== "live" && s.inspectionMode !== "programmatic")
-  ) {
-    return "Live inspection incomplete";
-  }
-  if (
-    servers.some((s) => s.inspectionMode === "programmatic") &&
-    metadata.inspectionMode !== "programmatic"
-  ) {
-    return "Cached session tools cannot establish a complete profile";
-  }
-  if (strict && (!summary.configFiles || servers.some((s) => s.inspectionMode !== "live"))) {
-    return "Strict comparison requires live reports";
-  }
-  if (
-    metadata.strictFailures?.length ||
-    report.warnings.length ||
-    servers.some((s) => s.warnings.length)
-  ) {
-    return "Inspection produced warnings or failures";
-  }
-  if (!servers.length || servers.some((s) => !s.tools.length)) return "Empty tool catalog";
-  if (
-    summary.servers !== servers.length ||
-    summary.tools !== servers.reduce((n, s) => n + s.tools.length, 0) ||
-    servers.some(
-      (s) =>
-        s.toolCount !== s.tools.length ||
-        new Set(s.tools.map((t) => t.name)).size !== s.tools.length
-    ) ||
-    new Set(servers.map((s) => s.name)).size !== servers.length
-  ) {
-    return "Inconsistent tool or server counts";
-  }
-  for (const key of ["claude", "openaiCl100k"] as const) {
-    if (
-      servers.some(
-        (s) =>
-          !Number.isSafeInteger(s.estimatedTokens[key]) ||
-          s.tools.some(
-            (t) => !Number.isSafeInteger(t.estimatedTokens[key]) || t.estimatedTokens[key] <= 0
-          ) ||
-          s.tools.reduce((n, t) => n + t.estimatedTokens[key], 0) > s.estimatedTokens[key]
-      ) ||
-      summary.estimatedTokens[key] !== servers.reduce((n, s) => n + s.estimatedTokens[key], 0)
-    ) {
-      return "Inconsistent token totals";
-    }
-  }
-}
-
 export function compareProfiles(inputs: ProfileInputs<TareReport>, options: CompareOptions = {}) {
   const { tokenizer = "claude", budget, strict = false } = options;
-  const requested = profiles.filter((p) => inputs[p]);
+  if (typeof strict !== "boolean") throw new Error("Invalid strict option.");
+  const requested = profiles.filter((p) => inputs[p] !== undefined);
+  if (requested.some((p) => !inputs[p])) throw new Error("Each supplied profile needs a report.");
   if (!inputs.standard || requested.length < 2) {
     throw new Error("Compare requires a standard profile and at least one variant.");
   }
@@ -85,13 +33,14 @@ export function compareProfiles(inputs: ProfileInputs<TareReport>, options: Comp
   if (budget !== undefined && (!Number.isSafeInteger(budget) || budget < 0))
     throw new Error("Invalid budget.");
   const key = tokenizer === "claude" ? "claude" : "openaiCl100k";
-  const baselineReason = incompleteReason(inputs.standard, strict);
+  const validation = { strict, requireEveryServer: true };
+  const baselineReason = measurementIssue(inputs.standard, validation);
   const baseline = baselineReason ? null : inputs.standard.summary.estimatedTokens[key];
   const baselineServers = serverSet(inputs.standard);
   const rows = requested.map((profile) => {
     const report = inputs[profile]!;
     const reason =
-      (profile === "standard" ? baselineReason : incompleteReason(report, strict)) ??
+      (profile === "standard" ? baselineReason : measurementIssue(report, validation)) ??
       (baseline !== null && serverSet(report) !== baselineServers
         ? "Server names or transports differ from standard"
         : null);
@@ -99,7 +48,7 @@ export function compareProfiles(inputs: ProfileInputs<TareReport>, options: Comp
     const delta = tokens === null || baseline === null ? null : tokens - baseline;
     return {
       profile,
-      tools: report.summary.tools,
+      tools: report.servers.reduce((n, server) => n + server.tools.length, 0),
       tokens,
       delta,
       deltaPercent: delta === null || !baseline ? null : Math.round((delta * 1000) / baseline) / 10,

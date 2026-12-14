@@ -1,4 +1,5 @@
 import pc from "picocolors";
+import { displayText } from "./displayText.js";
 import type { TareReport } from "../analysis/types.js";
 
 export type BudgetTokenizer = "claude" | "openai";
@@ -44,7 +45,7 @@ export function renderHumanReport(report: TareReport): string {
   }
 
   for (const warning of report.warnings) {
-    lines.push(pc.yellow(`⚠ ${warning}`));
+    lines.push(pc.yellow(`⚠ ${displayText(warning)}`));
   }
 
   if (report.warnings.length > 0) {
@@ -72,7 +73,7 @@ export function renderHumanReport(report: TareReport): string {
     lines.push("Worst servers:");
     for (const [index, server] of report.servers.slice(0, 5).entries()) {
       lines.push(
-        `${index + 1}. ${padRight(server.name, 12)} ${padRight(
+        `${index + 1}. ${padRight(displayText(server.name), 12)} ${padRight(
           `${approx(server.estimatedTokens.claude)} Claude tokens`,
           24
         )} ${server.toolCount.toString().padStart(4)} tools`
@@ -88,7 +89,7 @@ export function renderHumanReport(report: TareReport): string {
     lines.push("Worst tools:");
     for (const [index, tool] of tools.slice(0, 5).entries()) {
       lines.push(
-        `${index + 1}. ${padRight(`${tool.server}.${tool.name}`, 34)} ${approx(
+        `${index + 1}. ${padRight(displayText(`${tool.server}.${tool.name}`), 34)} ${approx(
           tool.estimatedTokens.claude
         )} Claude tokens`
       );
@@ -101,11 +102,11 @@ export function renderHumanReport(report: TareReport): string {
     lines.push("");
 
     for (const [index, cluster] of report.overlapClusters.slice(0, 5).entries()) {
-      lines.push(`${index + 1}. ${cluster.label}`);
+      lines.push(`${index + 1}. ${displayText(cluster.label)}`);
       for (const tool of cluster.tools) {
-        lines.push(`   ${tool.server}.${tool.name}`);
+        lines.push(displayText(`   ${tool.server}.${tool.name}`));
       }
-      lines.push(`   → ${cluster.recommendation}`);
+      lines.push(`   → ${displayText(cluster.recommendation)}`);
       if (index < Math.min(report.overlapClusters.length, 5) - 1) {
         lines.push("");
       }
@@ -122,7 +123,9 @@ export function renderHumanReport(report: TareReport): string {
     lines.push("Insufficient data:");
     for (const server of insufficientServers) {
       lines.push(
-        `- ${server.name}: ${server.warnings[0] ?? "static fallback cannot see actual tool schemas."}`
+        displayText(
+          `- ${server.name}: ${server.warnings[0] ?? "static fallback cannot see actual tool schemas."}`
+        )
       );
     }
   }
@@ -130,7 +133,7 @@ export function renderHumanReport(report: TareReport): string {
   lines.push("");
   lines.push("Recommendations:");
   for (const recommendation of report.recommendations) {
-    lines.push(`- ${recommendation.message}`);
+    lines.push(`- ${displayText(recommendation.message)}`);
   }
 
   return `${lines.join("\n")}\n`;
@@ -162,12 +165,15 @@ export function renderBudgetFailure(
   if (report.servers.length > 0) {
     lines.push("");
     lines.push("Top offenders:");
-    for (const [index, server] of report.servers.slice(0, 3).entries()) {
-      const tokens =
-        tokenizer === "openai"
-          ? server.estimatedTokens.openaiCl100k
-          : server.estimatedTokens.claude;
-      lines.push(`${index + 1}. ${padRight(server.name, 12)} ${approx(tokens)} tokens`);
+    const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
+    const ranked = [...report.servers].sort(
+      (a, b) => b.estimatedTokens[key] - a.estimatedTokens[key]
+    );
+    for (const [index, server] of ranked.slice(0, 3).entries()) {
+      const tokens = server.estimatedTokens[key];
+      lines.push(
+        `${index + 1}. ${padRight(displayText(server.name), 12)} ${approx(tokens)} tokens`
+      );
     }
   }
 
@@ -175,9 +181,9 @@ export function renderBudgetFailure(
   if (largestCluster) {
     lines.push("");
     lines.push("Largest overlap cluster:");
-    lines.push(largestCluster.label);
+    lines.push(displayText(largestCluster.label));
     for (const tool of largestCluster.tools) {
-      lines.push(`- ${tool.server}.${tool.name}`);
+      lines.push(displayText(`- ${tool.server}.${tool.name}`));
     }
   }
 

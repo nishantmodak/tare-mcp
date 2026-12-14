@@ -108,7 +108,8 @@ async function schemaContributors(
 
 export async function explainTool(
   payload: ToolContextPayload,
-  total: TokenTotals
+  total: TokenTotals,
+  tokenizer: "claude" | "openai" = "claude"
 ): Promise<ToolBreakdown> {
   const { tool } = payload;
   const weights = await Promise.all(fields.map((key) => fieldWeight(key, tool[key], 2)));
@@ -121,6 +122,8 @@ export async function explainTool(
     ...(await schemaContributors("/inputSchema", tool.inputSchema, breakdown.inputSchema)),
     ...(await schemaContributors("/outputSchema", tool.outputSchema, breakdown.outputSchema))
   ];
-  contributors.sort((a, b) => b.estimatedTokens.openaiCl100k - a.estimatedTokens.openaiCl100k);
+  // Rounding can reorder similarly sized sections. Rank before truncating.
+  const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
+  contributors.sort((a, b) => b.estimatedTokens[key] - a.estimatedTokens[key]);
   return { fields: breakdown, schemaContributors: contributors.slice(0, 3) };
 }

@@ -28,16 +28,42 @@ describe("tare-mcp analyze CLI", () => {
       expect(offline.code).toBe(1);
       expect(offline.stderr).toContain("Use --live");
       expect(offline.stderr).not.toContain("Inspecting");
-      const result = await runCli([...args, "--strict", "--live"], home.path);
+      await writeFile(
+        path.join(home.path, "malformed.json"),
+        JSON.stringify({ mcpServers: { malformed: { ...live, env: { BROKEN: 123 } } } })
+      );
+      const result = await runCli(
+        [...args, "--strict", "--live", "--code-mode", "malformed.json"],
+        home.path
+      );
       expect(result.code).toBe(1);
       const { profiles } = JSON.parse(result.stdout);
       expect(profiles[0]).toMatchObject({ tools: 2, reason: null });
       expect(profiles[1]).toMatchObject({ tools: 0, delta: null, tokens: null });
+      expect(profiles[2]).toMatchObject({
+        tools: 0,
+        delta: null,
+        tokens: null,
+        reason: expect.stringContaining("warnings")
+      });
+      expect(result.stderr).not.toContain("Inspecting malformed");
       expect(result.stderr).not.toContain("unrelated");
     } finally {
       await home.cleanup();
     }
   }, 15000);
+
+  it.each(["--code-mode=", "--read-only=second.json", "--standard=second.json"])(
+    "rejects a missing or repeated profile before inspecting files (%s)",
+    async (flag) => {
+      const result = await runCli(
+        ["compare", "--live", "--standard", "std.json", "--read-only", "ro.json", flag],
+        import.meta.dirname
+      );
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("one non-empty file");
+    }
+  );
 
   it("compares snapshots offline and emits JSON on budget failure", async () => {
     const home = await tempDir();

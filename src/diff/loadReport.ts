@@ -182,9 +182,9 @@ async function readReportText(filePath: string): Promise<string> {
 function parseJson(filePath: string, text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new ReportLoadError(filePath, `${filePath} is not valid JSON: ${reason}`);
+  } catch {
+    // JSON.parse can quote private report content in its error message.
+    throw new ReportLoadError(filePath, `${filePath} is not valid JSON.`);
   }
 }
 

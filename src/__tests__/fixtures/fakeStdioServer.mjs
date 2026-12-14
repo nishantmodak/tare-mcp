@@ -25,6 +25,9 @@ server.setRequestHandler(ListToolsRequestSchema, (request) => {
   if (process.argv.includes("--empty")) {
     return { tools: [] };
   }
+  if (request.params?.cursor === "page-2" && process.argv.includes("--repeat-cursor")) {
+    return { tools: [], nextCursor: "page-2" };
+  }
   if (request.params?.cursor === "page-2") {
     return {
       tools: [

@@ -88,7 +88,9 @@ export async function analyzeServers(
         estimatedTokens: analyzedTool.estimatedTokens,
         hasInputSchema: analyzedTool.hasInputSchema,
         ...(options.explain
-          ? { breakdown: await explainTool(payload, analyzedTool.estimatedTokens) }
+          ? {
+              breakdown: await explainTool(payload, analyzedTool.estimatedTokens, options.tokenizer)
+            }
           : {})
       });
 

@@ -1,24 +1,8 @@
-import { z } from "zod";
+import { ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { TareReportSchema } from "../diff/loadReport.js";
 import { normalizeSdkTool } from "../inspectors/mcpTools.js";
 import { readUtf8 } from "../utils/fs.js";
 import { measureTools } from "./measureTools.js";
-
-const objectSchema = z.object({ type: z.literal("object") }).passthrough();
-const catalogSchema = z.object({
-  nextCursor: z.never().optional(),
-  tools: z.array(
-    z.object({
-      name: z.string().refine((value) => value.trim().length > 0),
-      description: z.string().optional(),
-      inputSchema: objectSchema,
-      outputSchema: objectSchema.optional(),
-      annotations: z.unknown().optional(),
-      metadata: z.unknown().optional(),
-      _meta: z.unknown().optional()
-    })
-  )
-});
 
 export async function loadProfile(path: string) {
   let value: unknown;
@@ -29,10 +13,16 @@ export async function loadProfile(path: string) {
   }
   const report = TareReportSchema.safeParse(value);
   if (report.success) return report.data;
-  const catalog = catalogSchema.safeParse(value);
-  if (!catalog.success) {
+  // Use the exact same protocol validation and field normalization as Client.listTools().
+  const catalog = ListToolsResultSchema.safeParse(value);
+  if (!catalog.success || catalog.data.tools.some((tool) => !tool.name.trim())) {
     throw new Error(
       `Expected a tare-mcp report or complete tools/list result in ${path}. Use --live only for trusted MCP configs.`
+    );
+  }
+  if (catalog.data.nextCursor !== undefined) {
+    throw new Error(
+      `Expected a complete tools/list result in ${path}. Combine all pages before comparing.`
     );
   }
   return measureTools(catalog.data.tools.map(normalizeSdkTool));

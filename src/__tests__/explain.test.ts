@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { explainTool } from "../analysis/explain.js";
+import { renderExplanation } from "../reporters/explainReporter.js";
 import { measureTools } from "../api/measureTools.js";
 import { TareReportSchema } from "../diff/loadReport.js";
 
@@ -90,6 +92,55 @@ describe("tool explanations", () => {
     const detail = await explain(properties);
     expect(detail).toEqual(await explain({ small: properties.small, large: properties.large }));
     expect(detail.schemaContributors[0].path).toBe("/outputSchema/properties/large");
+  });
+
+  it("chooses the top three using the requested tokenizer before truncating", async () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [
+        "p" + i,
+        { type: "string", description: "example ".repeat(5) }
+      ])
+    );
+    const payload = {
+      server: "a",
+      transport: "programmatic" as const,
+      tool: { name: "ping", inputSchema: { type: "object", properties } }
+    };
+    const tokens = { claude: 414, openaiCl100k: 375 };
+    const claude = await explainTool(payload, tokens, "claude");
+    const openai = await explainTool(payload, tokens, "openai");
+    expect(claude.schemaContributors[0].path).toBe("/inputSchema/properties/p3");
+    expect(openai.schemaContributors[0].path).toBe("/inputSchema/properties/p0");
+  });
+
+  it("keeps control characters in identifiers and paths out of displayed lines", async () => {
+    const report = await measureTools(
+      [
+        {
+          name: "query\n::warning::bad",
+          inputSchema: { properties: { "field\r\u001b": { description: "test ".repeat(70) } } }
+        }
+      ],
+      { explain: true }
+    );
+    const output = renderExplanation(report, "claude", {});
+    expect(output).not.toContain("\n::warning::");
+    expect(output).toContain("field\\u000d\\u001b");
+    expect(report.servers[0].tools[0].name).toContain("\n");
+  });
+
+  it("does not mix suggestions for distinct server and tool pairs with the same display name", async () => {
+    const report = await measureTools(
+      [
+        { server: "a.b", name: "c", description: "example ".repeat(200) },
+        { server: "a", name: "b.c", metadata: { text: "metadata ".repeat(60) } }
+      ],
+      { explain: true }
+    );
+    expect(() => renderExplanation(report, "claude", { tool: "a.b.c" })).toThrow("Ambiguous");
+    const output = renderExplanation(report, "claude", { top: 1 });
+    expect(output).toContain("/description");
+    expect(output).not.toContain("/metadata");
   });
 
   it("uses local shares for API totals without sending field-level requests", async () => {

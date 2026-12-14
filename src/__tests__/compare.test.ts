@@ -5,6 +5,7 @@ import { compareProfiles } from "../analysis/compare.js";
 import { loadProfile } from "../api/loadProfile.js";
 import { measureTools } from "../api/measureTools.js";
 import { renderComparison } from "../reporters/compareReporter.js";
+import { baseReport } from "./fixtures/diffReportFixtures.js";
 import { tempDir } from "./testUtils.js";
 
 const read = { name: "read", inputSchema: { type: "object" } };
@@ -46,9 +47,43 @@ describe("profile comparison", () => {
     expect(() => compareProfiles({ standard })).toThrow("at least one variant");
     const inputs = { standard, codeModeReadOnly: standard };
     expect(compareProfiles(inputs).passed).toBe(true);
+    expect(() =>
+      compareProfiles({ ...inputs, readOnly: null as unknown as typeof standard })
+    ).toThrow("needs a report");
+    expect(() => compareProfiles(inputs, { strict: "false" as unknown as boolean })).toThrow(
+      "Invalid strict"
+    );
     const strict = compareProfiles(inputs, { strict: true });
     expect(strict.passed).toBe(false);
     expect(strict.profiles[0].reason).toContain("live reports");
+  });
+
+  it("checks the provenance of saved live measurements before accepting strict comparisons", () => {
+    const standard = baseReport();
+    const compare = (readOnly: typeof standard) =>
+      compareProfiles(
+        { standard, readOnly },
+        { strict: true, budget: standard.summary.estimatedTokens.claude }
+      );
+    expect(compare(standard).passed).toBe(true);
+    const changes: Array<(r: typeof standard) => void> = [
+      (r) => (r.metadata.inspectionMode = "static-only"),
+      (r) => (r.metadata.inspectionMode = "programmatic"),
+      (r) => (r.metadata.strictFailures = ["failed"]),
+      (r) => (r.summary.configFiles = -1),
+      (r) => (r.servers[0].inspectionMode = "programmatic"),
+      (r) => (r.servers[0].transport = "programmatic"),
+      (r) => (r.servers[0].tools[0].hasInputSchema = false),
+      (r) => (r.servers[0].tools[0].name = " "),
+      (r) => (r.servers[0].warnings = ["warning"])
+    ];
+    for (const change of changes) {
+      const readOnly = baseReport();
+      change(readOnly);
+      const result = compare(readOnly);
+      expect(result.passed).toBe(false);
+      expect(result.profiles[1]).toMatchObject({ delta: null, tokens: null, budgetExceeded: null });
+    }
   });
 
   it("withholds deltas across the board when the baseline has warnings", async () => {
@@ -104,6 +139,10 @@ describe("profile comparison", () => {
       for (const value of [
         { tools: [read], nextCursor: "more" },
         { tools: [{ name: "missing" }] },
+        { tools: [{ ...read, name: " " }] },
+        { tools: [{ ...read, inputSchema: { type: "object", properties: 37 } }] },
+        { tools: [{ ...read, outputSchema: { type: "object", required: "oops" } }] },
+        { tools: [{ ...read, annotations: { readOnlyHint: "false" } }] },
         { mcpServers: {} }
       ]) {
         await expect(load(value)).rejects.toThrow("complete tools/list");

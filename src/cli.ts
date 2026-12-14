@@ -2,7 +2,9 @@ import { Command } from "commander";
 import { z } from "zod";
 import { compareProfiles, profiles, type ProfileInputs } from "./analysis/compare.js";
 import { loadProfile } from "./api/loadProfile.js";
+import { displayText } from "./reporters/displayText.js";
 import { renderComparison } from "./reporters/compareReporter.js";
+import { measurementIssue } from "./analysis/measurementIssue.js";
 import { analyzeServers } from "./analysis/analyze.js";
 import type { TareReport } from "./analysis/types.js";
 import { discoverConfigs, discoverProjectConfigs } from "./discovery/discoverConfigs.js";
@@ -94,7 +96,7 @@ function mergeDiffRawOptions(rawOptions: unknown, rootOptions: unknown): unknown
 }
 
 function status(message: string): void {
-  process.stderr.write(`${message}\n`);
+  process.stderr.write(`${displayText(message)}\n`);
 }
 
 function printInspectionWarning(server: string, inspected: InspectedServer): void {
@@ -161,6 +163,10 @@ function inspectionFailures(report: TareReport): string[] {
   ) {
     failures.push("Inspection produced warnings. Check the report for details.");
   }
+  if (!failures.length) {
+    const issue = measurementIssue(report, { strict: true });
+    if (issue) failures.push(issue);
+  }
   return failures;
 }
 
@@ -169,14 +175,18 @@ async function inspectConfigs(
   options: CliOptions,
   {
     includeSessions = false,
-    explain = false
-  }: { includeSessions?: boolean; explain?: boolean } = {}
+    explain = false,
+    comparing = false
+  }: { includeSessions?: boolean; explain?: boolean; comparing?: boolean } = {}
 ): Promise<TareReport> {
   const parsedConfigs = await Promise.all(
     discovered.paths.map((configPath) => parseConfigFile(configPath))
   );
   const parseWarnings = parsedConfigs.flatMap((config) => config.warnings);
+  // A malformed argument or header can change which profile a server exposes.
+  // Keep the warnings in the result, but never run a partially parsed profile.
   const servers = parsedConfigs
+    .filter((config) => !comparing || config.warnings.length === 0)
     .flatMap((config) => config.servers)
     .filter((server) => !server.disabled);
 
@@ -219,6 +229,13 @@ async function inspectConfigs(
   return report;
 }
 
+function profileFile(value: string, previous?: string): string {
+  if (previous !== undefined || !value.trim()) {
+    throw new UsageError("Supply exactly one non-empty file path per profile.");
+  }
+  return value;
+}
+
 async function runCompare(
   files: ProfileInputs<string> & { live?: boolean },
   raw: unknown
@@ -237,7 +254,7 @@ async function runCompare(
   const read = async (name: string) => {
     const path = expandHome(name);
     return files.live
-      ? inspectConfigs({ paths: [path], warnings: [] }, options)
+      ? inspectConfigs({ paths: [path], warnings: [] }, options, { comparing: true })
       : loadProfile(path);
   };
   const reports: ProfileInputs<TareReport> = { standard: await read(files.standard) };
@@ -472,10 +489,10 @@ export function createProgram(): Command {
   program
     .command("compare")
     .description("Compare upfront token costs across server-provided tool catalogs.")
-    .requiredOption("--standard <file>", "Standard full-access baseline.")
-    .option("--read-only <file>", "Standard read-only profile.")
-    .option("--code-mode <file>", "Code mode full-access profile.")
-    .option("--code-mode-read-only <file>", "Code mode read-only profile.")
+    .requiredOption("--standard <file>", "Standard full-access baseline.", profileFile)
+    .option("--read-only <file>", "Standard read-only profile.", profileFile)
+    .option("--code-mode <file>", "Code mode full-access profile.", profileFile)
+    .option("--code-mode-read-only <file>", "Code mode read-only profile.", profileFile)
     .option("--live", "Inspect the supplied trusted MCP configs, including running commands.")
     .addHelpText(
       "after",

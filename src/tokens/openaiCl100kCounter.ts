@@ -6,7 +6,8 @@ export class OpenAICl100kCounter implements TokenCounter {
     try {
       return {
         tokenizer: "openai-cl100k",
-        tokens: encode(text).length,
+        // Catalog text can document literal delimiters. Count them as ordinary text.
+        tokens: encode(text, { disallowedSpecial: new Set<string>() }).length,
         confidence: "high"
       };
     } catch {

@@ -1,4 +1,5 @@
 import pc from "picocolors";
+import { displayText } from "./displayText.js";
 import type {
   DiffServer,
   DiffServerChange,
@@ -26,12 +27,12 @@ export function renderDiffHumanReport(
 
   lines.push(pc.bold("tare-mcp diff - MCP context regression"));
   lines.push("");
-  lines.push(`Base: ${report.base.path} (${report.base.reportVersion})`);
-  lines.push(`Head: ${report.head.path} (${report.head.reportVersion})`);
+  lines.push(`Base: ${displayText(report.base.path)} (${displayText(report.base.reportVersion)})`);
+  lines.push(`Head: ${displayText(report.head.path)} (${displayText(report.head.reportVersion)})`);
   lines.push("");
 
   for (const warning of report.warnings) {
-    lines.push(pc.yellow(`Warning: ${warning}`));
+    lines.push(pc.yellow(`Warning: ${displayText(warning)}`));
   }
 
   if (report.warnings.length > 0) {
@@ -90,7 +91,7 @@ export function renderDiffThresholdFailure(
     lines.push("Top server increases:");
     for (const [index, offender] of serverOffenders.slice(0, 5).entries()) {
       lines.push(
-        `${index + 1}. ${padRight(offender.label, 20)} ${approxSigned(offender.tokens)} tokens (${offender.details})`
+        `${index + 1}. ${padRight(displayText(offender.label), 20)} ${approxSigned(offender.tokens)} tokens (${offender.details})`
       );
     }
   }
@@ -101,7 +102,7 @@ export function renderDiffThresholdFailure(
     lines.push("Top tool increases:");
     for (const [index, offender] of toolOffenders.slice(0, 5).entries()) {
       lines.push(
-        `${index + 1}. ${padRight(offender.label, 34)} ${approxSigned(offender.tokens)} tokens (${offender.details})`
+        `${index + 1}. ${padRight(displayText(offender.label), 34)} ${approxSigned(offender.tokens)} tokens (${offender.details})`
       );
     }
   }
@@ -124,7 +125,7 @@ function pushServerSection(
   const tokenizerLabel = tokenizer === "openai" ? "OpenAI cl100k" : "Claude";
   for (const server of servers.slice(0, 10)) {
     lines.push(
-      `- ${server.name}: ${server.toolCount} tools, ${approx(tokenValue(server.estimatedTokens, tokenizer))} ${tokenizerLabel} tokens`
+      `- ${displayText(server.name)}: ${server.toolCount} tools, ${approx(tokenValue(server.estimatedTokens, tokenizer))} ${tokenizerLabel} tokens`
     );
   }
 }
@@ -153,7 +154,7 @@ function pushServerChangeSection(
   );
   for (const server of sortedChanges.slice(0, 10)) {
     lines.push(
-      `- ${server.name}: ${formatDeltaLine(server.toolCount)} tools, ${approxSigned(
+      `- ${displayText(server.name)}: ${formatDeltaLine(server.toolCount)} tools, ${approxSigned(
         tokenValue(server.estimatedTokens.delta, tokenizer)
       )} ${tokenizerLabel} tokens`
     );
@@ -175,7 +176,7 @@ function pushToolSection(
   const tokenizerLabel = tokenizer === "openai" ? "OpenAI cl100k" : "Claude";
   for (const tool of tools.slice(0, 10)) {
     lines.push(
-      `- ${tool.server}.${tool.name}: ${approx(tokenValue(tool.estimatedTokens, tokenizer))} ${tokenizerLabel} tokens`
+      `- ${displayText(tool.server)}.${displayText(tool.name)}: ${approx(tokenValue(tool.estimatedTokens, tokenizer))} ${tokenizerLabel} tokens`
     );
   }
 }
@@ -209,7 +210,7 @@ function pushToolChangeSection(
     ].filter(Boolean);
     const suffix = notes.length > 0 ? ` (${notes.join(", ")})` : "";
     lines.push(
-      `- ${tool.server}.${tool.name}: ${approxSigned(
+      `- ${displayText(tool.server)}.${displayText(tool.name)}: ${approxSigned(
         tokenValue(tool.estimatedTokens.delta, tokenizer)
       )} ${tokenizerLabel} tokens${suffix}`
     );
@@ -225,9 +226,9 @@ function pushOverlapSection(lines: string[], report: TareDiffReport): void {
     lines.push("");
     lines.push("New overlap clusters:");
     for (const cluster of report.overlapClusters.added.slice(0, 5)) {
-      lines.push(`- ${cluster.label}`);
+      lines.push(`- ${displayText(cluster.label)}`);
       for (const tool of cluster.tools) {
-        lines.push(`  ${tool.server}.${tool.name}`);
+        lines.push(`  ${displayText(tool.server)}.${displayText(tool.name)}`);
       }
     }
   }
@@ -236,7 +237,7 @@ function pushOverlapSection(lines: string[], report: TareDiffReport): void {
     lines.push("");
     lines.push("Resolved overlap clusters:");
     for (const cluster of report.overlapClusters.removed.slice(0, 5)) {
-      lines.push(`- ${cluster.label}`);
+      lines.push(`- ${displayText(cluster.label)}`);
     }
   }
 }
@@ -271,7 +272,7 @@ function pushRecommendations(lines: string[], report: TareDiffReport): void {
   lines.push("");
   lines.push("Recommendations:");
   for (const recommendation of report.recommendations) {
-    lines.push(`- ${recommendation.message}`);
+    lines.push(`- ${displayText(recommendation.message)}`);
   }
 }
 
