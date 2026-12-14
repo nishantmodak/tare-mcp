@@ -1,18 +1,32 @@
 name: tare-mcp
-description: Inspect live MCP tools and enforce token budgets and regression limits.
+description: Inspect MCP tools, compare profiles and enforce token budgets and regression limits.
 branding:
   icon: activity
   color: green
 
 inputs:
   working-directory:
-    description: Directory containing the MCP configuration.
+    description: Directory containing MCP configuration or comparison files.
     default: "."
+  compare:
+    description: Compare standard with one or more alternative profiles.
+    default: "false"
+  live:
+    description: Run trusted MCP configs for comparison instead of reading saved live reports.
+    default: "false"
+  standard:
+    description: Standard full-access profile file. Required for comparison.
+  read-only:
+    description: Standard read-only profile file.
+  code-mode:
+    description: Code mode full-access profile file.
+  code-mode-read-only:
+    description: Code mode read-only profile file.
   explain:
     description: Include field costs in JSON and ranked suggestions with tool names and paths in the job summary.
     default: "false"
   budget:
-    description: Maximum estimated tokens. Required for a badge.
+    description: Maximum estimated tokens per profile or inspection. Required for a badge.
   tokenizer:
     description: Tokenizer for the budget and regression check (claude or openai).
     default: claude
@@ -34,10 +48,10 @@ inputs:
 
 outputs:
   report:
-    description: Absolute path to the JSON report on the runner.
+    description: Absolute path to the inspection or comparison JSON report on the runner.
     value: ${{ steps.check.outputs.report }}
   tokens:
-    description: Estimated tokens for the selected tokenizer. Unset for incomplete inspections.
+    description: Selected token estimate (standard for comparisons). Unset for incomplete results.
     value: ${{ steps.check.outputs.tokens }}
 
 runs:
@@ -53,6 +67,12 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        COMPARE: ${{ inputs.compare }}
+        LIVE: ${{ inputs.live }}
+        STANDARD: ${{ inputs.standard }}
+        READ_ONLY: ${{ inputs.read-only }}
+        CODE_MODE: ${{ inputs.code-mode }}
+        CODE_MODE_READ_ONLY: ${{ inputs.code-mode-read-only }}
         EXPLAIN: ${{ inputs.explain }}
         BUDGET: ${{ inputs.budget }}
         TOKENIZER: ${{ inputs.tokenizer }}
@@ -63,37 +83,4 @@ runs:
         MAX_TOOLS: ${{ inputs.max-tool-increase }}
         MAX_SERVERS: ${{ inputs.max-server-increase }}
         MAX_OVERLAPS: ${{ inputs.max-overlap-increase }}
-      run: |
-        cli=("$GITHUB_ACTION_PATH/node_modules/.bin/tsx" --tsconfig "$GITHUB_ACTION_PATH/tsconfig.json" "$GITHUB_ACTION_PATH/src/cli.ts")
-        limits=()
-        if [[ -n "$MAX_TOKENS" ]]; then limits+=("--max-token-increase=$MAX_TOKENS"); fi
-        if [[ -n "$MAX_TOOLS" ]]; then limits+=("--max-tool-increase=$MAX_TOOLS"); fi
-        if [[ -n "$MAX_SERVERS" ]]; then limits+=("--max-server-increase=$MAX_SERVERS"); fi
-        if [[ -n "$MAX_OVERLAPS" ]]; then limits+=("--max-overlap-increase=$MAX_OVERLAPS"); fi
-        if [[ -z "$BASELINE" && ${#limits[@]} -gt 0 ]]; then
-          echo "::error::Regression limits require a baseline."
-          exit 1
-        fi
-
-        args=(--strict --json "--timeout=$TIMEOUT_MS" "--tokenizer=$TOKENIZER")
-        case "$EXPLAIN" in
-          true) args=(explain "${args[@]}") ;;
-          false) ;;
-          *) echo "::error::explain must be true or false."; exit 1 ;;
-        esac
-        if [[ -n "$BUDGET" ]]; then args+=("--budget=$BUDGET"); fi
-        if [[ -n "$BADGE" ]]; then args+=("--badge=$BADGE"); fi
-
-        report="$(mktemp -d "$RUNNER_TEMP/tare.XXXXXX")/report.json"
-        echo "report=$report" >> "$GITHUB_OUTPUT"
-        result=0
-        "${cli[@]}" "${args[@]}" > "$report" || result=$?
-        if [[ ! -s "$report" ]]; then
-          echo "::error::tare-mcp did not produce a report."
-          exit 1
-        fi
-        node "$GITHUB_ACTION_PATH/src/reporters/actionSummary.mjs" "$report"
-        if [[ "$result" != 0 ]]; then exit "$result"; fi
-        if [[ -n "$BASELINE" ]]; then
-          "${cli[@]}" diff --strict "--base=$BASELINE" "--head=$report" "--tokenizer=$TOKENIZER" "${limits[@]}"
-        fi
+      run: bash "$GITHUB_ACTION_PATH/.github/check.sh"

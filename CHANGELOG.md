@@ -4,6 +4,12 @@ All notable changes to `tare-mcp` are documented in this file.
 
 ## Unreleased
 
+## [0.7.1] - 2026-12-14
+
+### Added
+
+- Compare standard, read-only and code mode profiles directly in the GitHub Action. Set `compare: "true"` for saved live reports or add `live: "true"` for trusted MCP configs. The job summary shows tool counts, token deltas and per-profile budget results. Existing inspection and baseline workflows keep their defaults.
+
 ## [0.7.0] - 2026-12-14
 
 ### Added
@@ -76,6 +82,7 @@ All notable changes to `tare-mcp` are documented in this file.
 - Include cached hosted connectors in hook telemetry and encode OTLP `int64` values as decimal strings.
 - Reject malformed and non-positive `TARE_HOOK_BUDGET` values.
 
+[0.7.1]: https://github.com/nishantmodak/tare-mcp/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.4.0...v0.5.0

@@ -11,10 +11,12 @@ Measure how many tokens your MCP tool definitions consume and catch unexpected i
 **For GitHub Actions**, add this step after checking out a trusted project, setting up Node.js 24, and installing your MCP servers. The [complete workflow](#github-action) uses read-only repository permissions.
 
 ```yaml
-- uses: nishantmodak/tare-mcp@v0.7.0
+- uses: nishantmodak/tare-mcp@v0.7.1
   with:
     budget: 40000
 ```
+
+To check the same server in several modes, [compare profiles in GitHub Actions](#compare-profiles-in-github-actions).
 
 **For Node.js**, install the library and pass it the tools your client already loaded.
 
@@ -377,6 +379,7 @@ Both code modes list two tools. The read-only version costs seven more tokens he
 
 ### Use comparison in CI or Node.js
 
+- The [GitHub Action](#compare-profiles-in-github-actions) supports profile comparison from v0.7.1. It applies strict checks to every profile.
 - Use `--strict` for live configs or saved live reports. Raw snapshots and programmatic reports cannot pass this check.
 - Use `--budget 40000` to check every supplied profile, including standard. Equality passes. Select `--tokenizer openai` for cl100k or omit it for Claude.
 - Use `--json` for a comparison with `passed` and `profiles[]`. Each row includes the profile, tool count, tokens, signed delta and percentage relative to standard, budget result and any failure reason. Negative values mean a reduction. Keep the original reports for `tare-mcp diff`.
@@ -794,7 +797,7 @@ Live inspection runs configured commands and contacts hosted endpoints. Strict m
 
 Save the following workflow as `.github/workflows/tare.yml`. The example assumes your MCP commands are available on the runner. Add any project-specific install or build steps before the check. Use a runner with Bash, Node.js 22.12+ and npm registry access.
 
-The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.7.0/action.yml) always runs in strict mode and uses the CLI from the same Git revision. It installs locked dependencies in the Action directory. Pin the Action to a reviewed commit for production.
+The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.7.1/action.yml) always runs in strict mode and uses the CLI from the same Git revision. It installs locked dependencies in the Action directory. Pin the Action to a reviewed commit for production.
 
 ```yaml
 name: MCP context budget
@@ -812,7 +815,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: nishantmodak/tare-mcp@v0.7.0
+      - uses: nishantmodak/tare-mcp@v0.7.1
         id: tare
         with:
           budget: 40000
@@ -820,13 +823,51 @@ jobs:
           explain: "true"
 ```
 
+#### Compare profiles in GitHub Actions
+
+Replace the last step in the workflow above with this one. The example assumes you have saved one `tare-mcp --strict --json` report per profile in `.tare/`. Supply `standard` and at least one variant. Keep server names, transports and tokenizer settings consistent across profiles.
+
+```yaml
+- uses: nishantmodak/tare-mcp@v0.7.1
+  id: tare
+  with:
+    compare: "true"
+    working-directory: .tare
+    standard: standard.json
+    read-only: read-only.json
+    code-mode: code-mode.json
+    code-mode-read-only: code-mode-read-only.json
+    budget: 40000
+```
+
+**Saved reports are the default.** Comparison reads only the named files and starts no MCP servers. Strict mode requires complete reports from live inspections. For raw `tools/list` snapshots, use the [offline CLI](#compare-saved-catalogs-offline) without `--strict`.
+
+**For trusted live configs**, add `live: "true"` under `with` and point each file at an MCP config. This can run commands and contact endpoints. Use a trusted checkout and keep secrets away from untrusted pull requests. To try the [four-profile example](https://github.com/nishantmodak/tare-mcp/tree/v0.7.1/examples/profiles) in this repository, set `working-directory: examples/profiles` and `live: "true"` with the filenames above.
+
+The job summary shows changes from standard. For the bundled example with the default Claude estimate, it looks like this.
+
+| Profile | Tools | Tokens | Change from standard | Status |
+| --- | ---: | ---: | ---: | --- |
+| Standard | 5 | 535 | baseline | OK |
+| Standard + read-only | 3 | 346 | -189 (-35.3%) | OK |
+| Code mode | 2 | 240 | -295 (-55.1%) | OK |
+| Code mode + read-only | 2 | 247 | -288 (-53.8%) | OK |
+
+Every profile, including standard, must fit the budget. An incomplete profile or budget overrun fails the step and appears in the table. The estimates cover upfront definitions and metadata. Tare does not verify access permissions. Use a separate inspection step for `explain`, `badge`, `baseline` or growth limits.
+
 #### Action inputs
 
 All inputs are optional. With no inputs, the Action checks that the project exposes a complete live tool list. Only configured limits can fail a check for growth.
 
 | Input | Default | What it controls |
 | --- | --- | --- |
-| `working-directory` | `.` | Project directory for config discovery, server commands, baseline and badge paths |
+| `working-directory` | `.` | Project directory for config discovery, server commands, profiles, baseline and badge paths |
+| `compare` | `false` | Compare profiles. Use relative file paths that resolve inside `working-directory` |
+| `live` | `false` | With `compare`, run trusted MCP configs instead of reading saved live reports |
+| `standard` | Unset | Full-access standard profile, required for comparison |
+| `read-only` | Unset | Standard read-only profile |
+| `code-mode` | Unset | Full-access code mode profile |
+| `code-mode-read-only` | Unset | Read-only code mode profile |
 | `explain` | `false` | Set to `"true"` for field breakdowns and ranked suggestions in the report |
 | `budget` | Unset | Maximum estimated tokens. A count equal to the budget passes |
 | `tokenizer` | `claude` | Use `openai` for cl100k estimates in both budget and growth checks |
@@ -854,8 +895,8 @@ The Action writes a GitHub job summary and exposes two outputs. With `explain: "
 
 | Output | Value |
 | --- | --- |
-| `${{ steps.tare.outputs.tokens }}` | Selected estimate, omitted for incomplete inspections |
-| `${{ steps.tare.outputs.report }}` | Absolute path to the JSON report on the runner |
+| `${{ steps.tare.outputs.tokens }}` | Selected estimate, or the standard profile's estimate in comparison mode. Omitted if any inspection is incomplete |
+| `${{ steps.tare.outputs.report }}` | Absolute path to the inspection JSON or comparison JSON with `passed` and `profiles[]` on the runner |
 
 #### Troubleshooting
 
@@ -864,13 +905,14 @@ The Action writes a GitHub job summary and exposes two outputs. With `explain: "
 | No MCP configuration found | Set `working-directory` to the directory containing the tracked config. Strict mode skips personal configs. |
 | Incomplete inspection | Check the server warning, install the command or build its entry point, and verify any required credentials on trusted runs. Increase `timeout` for slow startup. |
 | Baseline rejected | Generate both reports with `--strict --json` and the same CLI version. Check the baseline path relative to the project. |
+| Incomplete comparison | Check the row's status. Use complete saved live reports or enable `live` for trusted configs. Verify that all profiles expose the same servers and transports. |
 | Budget exceeded | Check the job summary and inspect the largest tools in the JSON report. Review changes before raising limits. |
 | Badge missing from README | Commit the SVG and reference its repository path. Files generated on a runner disappear when the job ends. |
 
-To reproduce a failure, run `npx --yes tare-mcp@0.7.0 --strict --budget 40000` from the same project directory. For a [two-tool example](https://github.com/nishantmodak/tare-mcp/tree/v0.7.0/examples/live-stdio) without credentials, run these commands in a fresh directory.
+To reproduce a failure, run `npx --yes tare-mcp@0.7.1 --strict --budget 40000` from the same project directory. For a [two-tool example](https://github.com/nishantmodak/tare-mcp/tree/v0.7.1/examples/live-stdio) without credentials, run these commands in a fresh directory.
 
 ```bash
-npm install --no-save --ignore-scripts tare-mcp@0.7.0
+npm install --no-save --ignore-scripts tare-mcp@0.7.1
 cd node_modules/tare-mcp/examples/live-stdio
 node ../../dist/cli.js --strict --budget 40000
 ```
@@ -1084,7 +1126,7 @@ Completed:
 - [x] Claude Code hook (`tare-mcp hook`) for OTLP telemetry on session end
 - [x] Per-tool token breakdowns with `tare-mcp explain`
 - [x] Ranked optimization suggestions in the CLI, Node.js and GitHub Action
-- [x] Standard and code mode comparisons with independent read-only variants
+- [x] Standard and code mode comparisons with independent read-only variants in the CLI, Node.js and GitHub Action
 - [x] Strict CI checks, GitHub Action and SVG token budget badges
 - [x] Cached Claude connector and plugin MCP config discovery
 
