@@ -14,6 +14,158 @@ type CliResult = {
 describe("tare-mcp analyze CLI", () => {
   const live = { command: process.execPath, args: [fixturePath("fakeStdioServer.mjs")] };
 
+  it("only launches supplied configs with compare --live and ignores ambient config", async () => {
+    const home = await tempDir();
+    try {
+      await writeConfig(home.path, { unrelated: { command: "missing-mcp" } });
+      await writeFile(path.join(home.path, "base.json"), JSON.stringify({ mcpServers: { live } }));
+      await writeFile(
+        path.join(home.path, "empty.json"),
+        JSON.stringify({ mcpServers: { live: { ...live, args: [...live.args, "--empty"] } } })
+      );
+      const args = ["compare", "--standard", "base.json", "--read-only", "empty.json", "--json"];
+      const offline = await runCli(args, home.path);
+      expect(offline.code).toBe(1);
+      expect(offline.stderr).toContain("Use --live");
+      expect(offline.stderr).not.toContain("Inspecting");
+      await writeFile(
+        path.join(home.path, "malformed.json"),
+        JSON.stringify({ mcpServers: { malformed: { ...live, env: { BROKEN: 123 } } } })
+      );
+      const result = await runCli(
+        [...args, "--strict", "--live", "--code-mode", "malformed.json"],
+        home.path
+      );
+      expect(result.code).toBe(1);
+      const { profiles } = JSON.parse(result.stdout);
+      expect(profiles[0]).toMatchObject({ tools: 2, reason: null });
+      expect(profiles[1]).toMatchObject({ tools: 0, delta: null, tokens: null });
+      expect(profiles[2]).toMatchObject({
+        tools: 0,
+        delta: null,
+        tokens: null,
+        reason: expect.stringContaining("warnings")
+      });
+      expect(result.stderr).not.toContain("Inspecting malformed");
+      expect(result.stderr).not.toContain("unrelated");
+    } finally {
+      await home.cleanup();
+    }
+  }, 15000);
+
+  it.each(["--code-mode=", "--read-only=second.json", "--standard=second.json"])(
+    "rejects a missing or repeated profile before inspecting files (%s)",
+    async (flag) => {
+      const result = await runCli(
+        ["compare", "--live", "--standard", "std.json", "--read-only", "ro.json", flag],
+        import.meta.dirname
+      );
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("one non-empty file");
+    }
+  );
+
+  it("preflights all project files before strict inspection starts a process", async () => {
+    const home = await tempDir();
+    try {
+      const marker = path.join(home.path, "pid");
+      await writeConfig(home.path, { local: { ...live, env: { FAKE_MCP_PID_FILE: marker } } });
+      await writeFile(
+        path.join(home.path, "mcp.json"),
+        JSON.stringify({ servers: { local: live } })
+      );
+      const result = await runCli(["explain", "--strict", "--json"], home.path);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).warnings[0]).toContain("Duplicate enabled server");
+      expect(result.stderr).not.toContain("Inspecting");
+      await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("compares snapshots offline and emits JSON on budget failure", async () => {
+    const home = await tempDir();
+    try {
+      await writeFile(
+        path.join(home.path, "snapshot.json"),
+        JSON.stringify({ tools: [{ name: "read", inputSchema: { type: "object" } }] })
+      );
+      const args = ["compare", "--standard", "snapshot.json", "--code-mode", "snapshot.json"];
+      const result = await runCli(
+        ["--json", ...args, "--budget", "1", "--tokenizer", "openai"],
+        home.path
+      );
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        passed: false,
+        tokenizer: "openai",
+        profiles: [{ budgetExceeded: true }, { delta: 0 }]
+      });
+      const conflict = await runCli([...args, "--live", "--no-exec"], home.path);
+      expect(conflict.code).toBe(1);
+      expect(conflict.stderr).toContain("conflicts");
+    } finally {
+      await home.cleanup();
+    }
+  }, 10000);
+
+  it("ranks tools and explains only the selected name in human output", async () => {
+    const home = await tempDir();
+    try {
+      await writeConfig(home.path, { live });
+      const ranked = await runCli(
+        ["explain", "--strict", "--tokenizer", "openai", "--top", "1"],
+        home.path
+      );
+      expect(ranked.code).toBe(0);
+      expect(ranked.stdout).toContain("OpenAI cl100k");
+      expect(ranked.stdout).toContain("Showing 1 of 2 tools");
+      expect(ranked.stdout).toContain("Input schema");
+      expect(ranked.stdout).toContain("/inputSchema/properties/");
+      const selected = await runCli(["explain", "live.search_code", "--strict"], home.path);
+      expect(selected.code).toBe(0);
+      expect(selected.stdout).toContain("live.search_code");
+      expect(selected.stdout).not.toContain("live.create_issue");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("keeps explain JSON parseable on budget failure and respects strict inspection", async () => {
+    const home = await tempDir();
+    try {
+      await writeConfig(home.path, { live });
+      const result = await runCli(["explain", "--strict", "--json", "--budget", "1"], home.path);
+      expect(result.code).toBe(1);
+      const report = JSON.parse(result.stdout) as TareReport;
+      expect(report.metadata.budgetExceeded).toBe(true);
+      expect(report.servers[0].tools).toHaveLength(2);
+      expect(report.servers[0].tools.every((tool) => tool.breakdown)).toBe(true);
+      const empty = await runCli(["--strict", "explain", "--no-exec"], home.path);
+      expect(empty.code).toBe(1);
+      expect(empty.stdout).toContain("No tool definitions");
+      expect(empty.stderr).toContain("Live inspection incomplete");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it.each([
+    { args: ["--top", "0"], message: "positive integer" },
+    { args: ["--top", "2", "--json"], message: "JSON reports include all tools" },
+    { args: ["missing.tool"], message: "No tool named" }
+  ])("rejects an invalid explain request: $message", async ({ args, message }) => {
+    const home = await tempDir();
+    try {
+      const result = await runCli(["explain", ...args], home.path);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain(message);
+    } finally {
+      await home.cleanup();
+    }
+  });
+
   it("excludes user configs and cached sessions only in strict mode", async () => {
     const home = await tempDir();
     try {

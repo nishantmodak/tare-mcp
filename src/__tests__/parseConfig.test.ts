@@ -23,6 +23,20 @@ describe("parseConfigText", () => {
     });
   });
 
+  it.each([
+    { command: "node", disabled: "true" },
+    { command: "node", type: "http" },
+    { url: "https://example.test", transport: "stdio" },
+    { command: "node", args: ["--read-only", 1] },
+    { command: "node", env: { LIMIT: false } },
+    { url: "https://example.test", headers: { Authorization: 1 } },
+    { command: "node", url: "https://example.test" }
+  ])("never partially executes an ambiguous or malformed definition %j", (server) => {
+    const result = parseConfigText(JSON.stringify({ mcpServers: { one: server } }), "mcp.json");
+    expect(result.servers).toEqual([]);
+    expect(result.warnings.length).toBeGreaterThan(0);
+  });
+
   it("parses alternate servers config shape", () => {
     const parsed = parseConfigText(
       JSON.stringify({

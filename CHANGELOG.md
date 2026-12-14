@@ -2,6 +2,33 @@
 
 All notable changes to `tare-mcp` are documented in this file.
 
+## Unreleased
+
+## [0.7.0] - 2026-12-14
+
+### Added
+
+- Add `tare-mcp explain` and `measureTools(tools, { explain: true })` to attribute each tool's estimated tokens to fields and highlight its largest schema sections. Breakdowns reconcile to the full tool estimate.
+- Compare standard and code mode profiles with full or read-only access using `tare-mcp compare` and `compareProfiles()`. Use saved catalogs or reports offline, or opt into trusted live configs with `--live`.
+- Rank suggested edits by current field cost in explained reports. Enable `explain: "true"` in the GitHub Action to include up to three suggestions and their tool names and paths in the job summary.
+- Ship a four-profile stdio example and exercise it in CI. Existing 0.6.0 baselines remain usable.
+
+### Performance
+
+- Skip overlap analysis for single-server catalogs. Compute document frequencies once and aggregate cross-server matches incrementally to avoid stack overflow on large catalogs.
+
+### Security
+
+- Skip malformed configurations before launching commands. Strict project discovery rejects symlinks outside the working directory.
+- Omit HTTP error bodies from reports and reject redirects for token counting and OTLP export. Limit OpenID Connect permissions to the npm publish job.
+
+### Fixed
+
+- Include MCP `_meta` in Node.js estimates for consistency with live and saved catalogs. Refresh affected programmatic baselines.
+- Reject incomplete or inconsistent reports in strict CI checks. Stop pagination on repeated cursors and reject malformed snapshots in profile comparisons.
+- Count literal tokenizer markers in descriptions as ordinary text. Regenerate baselines for affected catalogs. Tokenizer fallbacks trigger a warning.
+- Distinguish dotted server and tool names when tracking overlap regressions. Rank budget offenders and schema sections by the selected tokenizer. Keep control characters and malformed JSON excerpts out of displayed report details.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added
@@ -49,6 +76,7 @@ All notable changes to `tare-mcp` are documented in this file.
 - Include cached hosted connectors in hook telemetry and encode OTLP `int64` values as decimal strings.
 - Reject malformed and non-positive `TARE_HOOK_BUDGET` values.
 
+[0.7.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.3.0...v0.4.0

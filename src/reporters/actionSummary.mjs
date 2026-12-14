@@ -1,9 +1,9 @@
 import { appendFileSync, readFileSync } from "node:fs";
 
-const { summary, metadata } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const { summary, metadata, optimizations } = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, TOKENIZER } = process.env;
 
-// Only report counts and fixed CLI messages. Config, tool names and server logs stay out of Markdown.
+// The default summary only reports counts and fixed CLI messages.
 const lines = ["### tare-mcp inspection", ""];
 if (metadata.strictFailures.length) {
   lines.push(
@@ -22,6 +22,17 @@ if (metadata.strictFailures.length) {
   lines.push(
     `**${estimate}** · ${count(summary.servers, "server")} · ${count(summary.tools, "tool")}`
   );
+  if (optimizations?.length) {
+    // Only opt-in summaries include identifiers. Keep Markdown and runner commands inert.
+    const safe = (s) => s.slice(0, 120).replace(/[^A-Za-z0-9_./~-]/g, "_");
+    const key = openai ? "openaiCl100k" : "claude";
+    lines.push("", "**Where to trim first** (current costs, savings depend on the edit)", "");
+    for (const item of optimizations.slice(0, 3)) {
+      lines.push(
+        `- \`${safe(item.server)}.${safe(item.tool)} ${safe(item.path)}\` (~${item.estimatedTokens[key]} tokens) — ${item.message}`
+      );
+    }
+  }
   if (metadata.budgetExceeded) {
     console.error(`::error::Token budget exceeded (${tokens} > ${metadata.budgetTokens})`);
     lines.push("", "**Budget exceeded**");

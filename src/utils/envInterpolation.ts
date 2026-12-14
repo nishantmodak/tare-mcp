@@ -13,7 +13,7 @@ export function resolveHeaderEnv(
 
   for (const [key, value] of Object.entries(headers ?? {})) {
     resolved[key] = value.replace(ENV_PATTERN, (_match, name: string) => {
-      const replacement = env[name];
+      const replacement = Object.hasOwn(env, name) ? env[name] : undefined;
       if (!replacement) {
         missing.add(name);
         return "";

@@ -8,6 +8,9 @@ inputs:
   working-directory:
     description: Directory containing the MCP configuration.
     default: "."
+  explain:
+    description: Include field costs in JSON and ranked suggestions with tool names and paths in the job summary.
+    default: "false"
   budget:
     description: Maximum estimated tokens. Required for a badge.
   tokenizer:
@@ -50,6 +53,7 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        EXPLAIN: ${{ inputs.explain }}
         BUDGET: ${{ inputs.budget }}
         TOKENIZER: ${{ inputs.tokenizer }}
         TIMEOUT_MS: ${{ inputs.timeout }}
@@ -72,6 +76,11 @@ runs:
         fi
 
         args=(--strict --json "--timeout=$TIMEOUT_MS" "--tokenizer=$TOKENIZER")
+        case "$EXPLAIN" in
+          true) args=(explain "${args[@]}") ;;
+          false) ;;
+          *) echo "::error::explain must be true or false."; exit 1 ;;
+        esac
         if [[ -n "$BUDGET" ]]; then args+=("--budget=$BUDGET"); fi
         if [[ -n "$BADGE" ]]; then args+=("--badge=$BADGE"); fi
 

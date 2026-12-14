@@ -1,5 +1,6 @@
 import { analyzeServers } from "../analysis/analyze.js";
 import type { TareReport } from "../analysis/types.js";
+import { normalizeSdkTool } from "../inspectors/mcpTools.js";
 import type { InspectedServer, McpToolDefinition } from "../inspectors/types.js";
 import { TokenEstimator } from "../tokens/countTokens.js";
 import type { AttributedMcpToolInput, McpToolInput, MeasureToolsOptions } from "./types.js";
@@ -28,6 +29,7 @@ export async function measureTools(
       onWarning: (warning) => tokenWarnings.push(warning)
     }),
     {
+      explain: normalizedOptions.explain,
       configFiles: 0,
       staticOnly: false,
       inspectionMode: "programmatic"
@@ -56,7 +58,7 @@ function inspectedServersFromTools(
   for (const tool of tools) {
     const serverName = serverNameForTool(tool, defaultServerName);
     const group = groups.get(serverName) ?? [];
-    group.push(toToolDefinition(tool));
+    group.push(normalizeSdkTool(tool));
     groups.set(serverName, group);
   }
 
@@ -75,17 +77,6 @@ function serverNameForTool(tool: MeasureToolInput, fallbackServerName: string): 
   return isAttributedTool(tool)
     ? (normalizeServerName(tool.server) ?? fallbackServerName)
     : fallbackServerName;
-}
-
-function toToolDefinition(tool: McpToolInput): McpToolDefinition {
-  return {
-    name: tool.name,
-    description: tool.description,
-    inputSchema: tool.inputSchema ?? tool.input_schema,
-    annotations: tool.annotations,
-    outputSchema: tool.outputSchema,
-    metadata: tool.metadata
-  };
 }
 
 function isAttributedTool(tool: MeasureToolInput): tool is AttributedMcpToolInput {
@@ -126,6 +117,10 @@ function validateTools(tools: readonly MeasureToolInput[]): void {
 function validateOptions(options: MeasureToolsOptions): MeasureToolsOptions {
   if (!options || typeof options !== "object" || Array.isArray(options)) {
     throw new TypeError("measureTools expected options to be an object when provided.");
+  }
+
+  if (options.explain !== undefined && typeof options.explain !== "boolean") {
+    throw new TypeError("measureTools expected options.explain to be a boolean when provided.");
   }
 
   if (options.serverName !== undefined && normalizeServerName(options.serverName) === undefined) {

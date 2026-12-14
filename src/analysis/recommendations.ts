@@ -47,3 +47,62 @@ export function buildRecommendations(
 
   return recommendations;
 }
+
+export type Optimization = {
+  server: string;
+  tool: string;
+  path: string;
+  estimatedTokens: TareReport["summary"]["estimatedTokens"];
+  message: string;
+};
+
+function advice(path: string): string | undefined {
+  if (path === "/metadata") return "Remove unused metadata after checking client dependencies.";
+  if (path === "/description") return "Keep the selection criteria and move long examples to docs.";
+  const parts = path.split("/");
+  if (["properties", "patternProperties", "$defs", "definitions"].includes(parts.at(-2) ?? "")) {
+    return "Check this field for repeated constraints or verbose descriptions.";
+  }
+  switch (parts.at(-1)) {
+    case "description":
+    case "examples":
+      return "Move lengthy examples to docs and keep essential constraints inline.";
+    case "enum":
+      return "Consider a lookup tool for long value lists if validation can be preserved.";
+    case "oneOf":
+    case "anyOf":
+    case "allOf":
+      return "Factor out shared constraints across schema branches.";
+    default:
+      return undefined;
+  }
+}
+
+// Rank one actionable section per tool. These are current costs, not predicted savings.
+export function rankOptimizations(
+  report: TareReport,
+  tokenizer: "claude" | "openai" = "claude"
+): Optimization[] {
+  const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
+  const ranked: Optimization[] = [];
+  for (const server of report.servers) {
+    for (const tool of server.tools) {
+      if (!tool.breakdown) continue;
+      const { fields, schemaContributors } = tool.breakdown;
+      const candidates = [
+        { path: "/description", estimatedTokens: fields.description },
+        { path: "/metadata", estimatedTokens: fields.metadata },
+        ...schemaContributors
+      ].sort((a, b) => b.estimatedTokens[key] - a.estimatedTokens[key]);
+      for (const section of candidates) {
+        if (section.estimatedTokens[key] < 32) break;
+        const message = advice(section.path);
+        if (message) {
+          ranked.push({ server: server.name, tool: tool.name, ...section, message });
+          break;
+        }
+      }
+    }
+  }
+  return ranked.sort((a, b) => b.estimatedTokens[key] - a.estimatedTokens[key]);
+}

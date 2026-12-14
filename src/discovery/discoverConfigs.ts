@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import fg from "fast-glob";
 import { expandHome } from "../utils/fs.js";
 
@@ -35,7 +35,7 @@ export type DiscoverConfigResult = {
   warnings: string[];
 };
 
-export async function discoverProjectConfigs(cwd = process.cwd()): Promise<DiscoverConfigResult> {
+async function localConfigs(cwd: string): Promise<string[]> {
   const paths = await fg(LOCAL_CONFIG_PATTERNS, {
     cwd,
     absolute: true,
@@ -43,14 +43,34 @@ export async function discoverProjectConfigs(cwd = process.cwd()): Promise<Disco
     dot: true,
     unique: true
   });
-  return { paths: paths.sort(), warnings: [] };
+  return paths.sort();
+}
+
+// Strict discovery is project-only, even for a symlinked .cursor directory.
+// Resolve the actual filename before reading it. Keep regular discovery permissive.
+export async function discoverProjectConfigs(cwd = process.cwd()): Promise<DiscoverConfigResult> {
+  const root = await realpath(cwd);
+  const paths = new Set<string>();
+  const warnings: string[] = [];
+  for (const candidate of await localConfigs(root)) {
+    const target = await realpath(candidate);
+    const relative = path.relative(root, target);
+    if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+      warnings.push(
+        `${path.relative(root, candidate)} resolves outside the project and was skipped.`
+      );
+      continue;
+    }
+    paths.add(target);
+  }
+  return { paths: [...paths], warnings };
 }
 
 export async function discoverConfigs(
   cwd = process.cwd(),
   home = os.homedir()
 ): Promise<DiscoverConfigResult> {
-  const project = await discoverProjectConfigs(cwd);
+  const project = await localConfigs(cwd);
   const homeCandidates = HOME_CONFIG_PATTERNS.map((candidate) => expandHome(candidate, home));
   const homeMatches: string[] = [];
 
@@ -68,8 +88,8 @@ export async function discoverConfigs(
     unique: true
   });
 
-  const paths = [...new Set([...project.paths, ...homeMatches, ...homeGlobMatches])].sort();
-  return { paths, warnings: project.warnings };
+  const paths = [...new Set([...project, ...homeMatches, ...homeGlobMatches])].sort();
+  return { paths, warnings: [] };
 }
 
 async function isFile(candidate: string): Promise<boolean> {

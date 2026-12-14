@@ -21,7 +21,11 @@ export { inspectStreamableHttpServer } from "./inspectors/streamableHttpMcpInspe
 export { analyzeServers } from "./analysis/analyze.js";
 export { measureTools } from "./api/measureTools.js";
 export { OverlapDetector } from "./analysis/overlapDetector.js";
-export { buildRecommendations } from "./analysis/recommendations.js";
+export {
+  buildRecommendations,
+  rankOptimizations,
+  type Optimization
+} from "./analysis/recommendations.js";
 export { TokenEstimator } from "./tokens/countTokens.js";
 export { OpenAICl100kCounter } from "./tokens/openaiCl100kCounter.js";
 export { LocalClaudeEstimator } from "./tokens/claudeEstimator.js";
@@ -36,6 +40,7 @@ export {
 } from "./reporters/diffHumanReporter.js";
 export { renderDiffJsonReport } from "./reporters/diffJsonReporter.js";
 
+export type { ToolBreakdown } from "./analysis/explain.js";
 export type { TareReport, OverlapCluster, AnalyzedTool } from "./analysis/types.js";
 export type { AttributedMcpToolInput, McpToolInput, MeasureToolsOptions } from "./api/types.js";
 export type { DiffReportsOptions } from "./diff/diffReports.js";
@@ -61,3 +66,10 @@ export type {
   TokenCounter,
   TokenEstimate
 } from "./tokens/types.js";
+export { compareProfiles } from "./analysis/compare.js";
+export type {
+  Profile,
+  ProfileInputs,
+  CompareOptions,
+  ProfileComparison
+} from "./analysis/compare.js";

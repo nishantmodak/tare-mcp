@@ -59,6 +59,18 @@ describe("budget behavior", () => {
     expect(budgetActual(report(), "openai")).toBe(900);
   });
 
+  it("ranks budget offenders by the selected tokenizer without mutating the report", () => {
+    const input = report();
+    input.servers.push({
+      ...input.servers[0],
+      name: "second",
+      estimatedTokens: { claude: 1100, openaiCl100k: 1000 }
+    });
+    const output = renderBudgetFailure(input, 100, "openai");
+    expect(output).toContain("1. second");
+    expect(input.servers[0].name).toBe("github");
+  });
+
   it("budget failure includes largest overlap cluster", () => {
     const output = renderBudgetFailure(report(), 100, "claude");
 

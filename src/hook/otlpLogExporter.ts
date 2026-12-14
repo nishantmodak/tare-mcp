@@ -1,3 +1,5 @@
+import { displayText } from "../reporters/displayText.js";
+import { collectSecretValues, redactText } from "../utils/redact.js";
 import { VERSION } from "../version.js";
 import type { OtlpLogRecord } from "./buildLogRecords.js";
 
@@ -38,6 +40,7 @@ export async function exportOtlpLogs(
   try {
     const response = await fetch(url, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json", ...options.headers },
       body,
       signal: controller.signal
@@ -46,7 +49,8 @@ export async function exportOtlpLogs(
       process.stderr.write(`tare-mcp hook: OTLP export failed (HTTP ${response.status})\n`);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const secrets = collectSecretValues(options.headers, { endpoint: options.endpoint });
+    const message = displayText(redactText(error, secrets));
     process.stderr.write(`tare-mcp hook: OTLP export error: ${message}\n`);
   } finally {
     clearTimeout(timeoutId);

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { OpenAICl100kCounter } from "../tokens/openaiCl100kCounter.js";
 import { TokenEstimator } from "../tokens/countTokens.js";
 
 const originalFetch = globalThis.fetch;
@@ -28,6 +29,41 @@ describe("TokenEstimator", () => {
     expect(estimates.openaiCl100k.tokens).toBe(4);
   });
 
+  it("counts literal special token strings in documentation as ordinary cl100k text", async () => {
+    const estimator = new TokenEstimator({ claudeTokenizerMode: "local" });
+    const result = await estimator.count("a <|endoftext|> b");
+    expect(result.openaiCl100k).toMatchObject({ tokenizer: "openai-cl100k", tokens: 8 });
+  });
+
+  it("surfaces a tokenizer fallback once so strict inspections cannot silently pass", async () => {
+    vi.spyOn(OpenAICl100kCounter.prototype, "count").mockResolvedValue({
+      tokenizer: "fallback-char-ratio",
+      tokens: 42,
+      confidence: "low",
+      warning: "fallback"
+    });
+    const warnings: string[] = [];
+    const estimator = new TokenEstimator({
+      claudeTokenizerMode: "local",
+      onWarning: (w) => warnings.push(w)
+    });
+    await estimator.count("first");
+    await estimator.count("second");
+    expect(warnings).toEqual(["fallback"]);
+  });
+
+  it("rejects invalid API counts instead of reporting zero or negative costs", async () => {
+    globalThis.fetch = vi.fn(async () => Response.json({ input_tokens: -1 }));
+    const warnings: string[] = [];
+    const estimator = new TokenEstimator({
+      claudeTokenizerMode: "api",
+      anthropicApiKey: "test",
+      onWarning: (w) => warnings.push(w)
+    });
+    expect((await estimator.count("tool")).claude.tokens).toBeGreaterThan(0);
+    expect(warnings).toHaveLength(1);
+  });
+
   it("does not call Anthropic API by default", async () => {
     const fetch = vi.fn();
     globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
@@ -53,6 +89,10 @@ describe("TokenEstimator", () => {
     }).count("hello world");
 
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ redirect: "error" })
+    );
     expect(estimates.claude).toMatchObject({
       tokenizer: "claude-api",
       tokens: 123,

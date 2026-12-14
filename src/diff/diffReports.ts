@@ -76,7 +76,11 @@ export function diffReports(
 }
 
 export function overlapClusterIdentity(cluster: ReportOverlapCluster): string {
-  return JSON.stringify(cluster.tools.map((tool) => `${tool.server}.${tool.name}`).sort());
+  // Preserve ordinary server.tool IDs while distinguishing a.b + c from a + b.c.
+  const escapePart = (value: string) => value.replace(/[.\\]/g, "\\$&");
+  return JSON.stringify(
+    cluster.tools.map(({ server, name }) => `${escapePart(server)}.${escapePart(name)}`).sort()
+  );
 }
 
 function diffServers(
@@ -378,7 +382,7 @@ function valueDelta<T>(base: T, head: T): ValueDelta<T> {
 }
 
 function toolKey(server: string, tool: string): string {
-  return `${server}\0${tool}`;
+  return JSON.stringify([server, tool]);
 }
 
 function tokenValue(tokens: DiffTokenTotals, tokenizer: DiffTokenizer): number {

@@ -5,7 +5,6 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { VERSION } from "../version.js";
 import { resolveHeaderEnv } from "../utils/envInterpolation.js";
-import { collectSecretValues, redactText } from "../utils/redact.js";
 import { formatTimeout, TimeoutError, withTimeout } from "../utils/timeout.js";
 import { listAllTools } from "./mcpTools.js";
 import { createStaticInspection } from "./staticInspector.js";
@@ -26,9 +25,9 @@ function errorStatus(error: unknown): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
-function failureWarnings(error: unknown, timeoutMs: number, secrets: string[]): string[] {
+function failureWarnings(error: unknown, timeoutMs: number): string[] {
   const status = errorStatus(error);
-  const safeError = redactText(error, secrets);
+  // HTTP errors may quote a signed URL or response body. Only expose the status.
 
   if (error instanceof TimeoutError) {
     return [
@@ -57,11 +56,12 @@ function failureWarnings(error: unknown, timeoutMs: number, secrets: string[]): 
   }
 
   return [
-    "Streamable HTTP inspection failed.",
+    status
+      ? `Streamable HTTP inspection failed with ${status}.`
+      : "Streamable HTTP inspection failed.",
     "The server may require credentials, an Authorization header, or a valid MCP session.",
     "Static config only sees URL/headers metadata, not actual tool schemas.",
-    "Token estimate for this server is insufficient.",
-    safeError ? `Sanitized error: ${safeError}` : "No error detail was available."
+    "Token estimate for this server is insufficient."
   ];
 }
 
@@ -81,6 +81,9 @@ export async function inspectStreamableHttpServer(
   let url: URL;
   try {
     url = new URL(server.url);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+      throw new Error("Expected an HTTP(S) endpoint without embedded credentials.");
+    }
   } catch {
     return createStaticInspection(server, "fallback-static-insufficient", [
       "Streamable HTTP inspection failed.",
@@ -105,7 +108,6 @@ export async function inspectStreamableHttpServer(
     ]);
   }
 
-  const secrets = collectSecretValues(server.headers, headerResolution.headers);
   const transport = new StreamableHTTPClientTransport(url, {
     requestInit: {
       headers: headerResolution.headers
@@ -146,7 +148,7 @@ export async function inspectStreamableHttpServer(
     return createStaticInspection(
       server,
       "fallback-static-insufficient",
-      failureWarnings(error, options.timeoutMs, secrets)
+      failureWarnings(error, options.timeoutMs)
     );
   }
 }

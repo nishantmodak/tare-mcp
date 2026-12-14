@@ -1,5 +1,8 @@
 import { Command } from "commander";
 import { z } from "zod";
+import { compareProfiles, profiles, type ProfileInputs } from "./analysis/compare.js";
+import { loadProfile } from "./api/loadProfile.js";
+import { inspectionFailures } from "./analysis/inspectionFailures.js";
 import { analyzeServers } from "./analysis/analyze.js";
 import type { TareReport } from "./analysis/types.js";
 import { discoverConfigs, discoverProjectConfigs } from "./discovery/discoverConfigs.js";
@@ -13,12 +16,15 @@ import type { NormalizedServer, InspectedServer } from "./inspectors/types.js";
 import { createStaticInspection } from "./inspectors/staticInspector.js";
 import { inspectStdioServer } from "./inspectors/stdioMcpInspector.js";
 import { inspectStreamableHttpServer } from "./inspectors/streamableHttpMcpInspector.js";
+import { displayText } from "./reporters/displayText.js";
+import { renderComparison } from "./reporters/compareReporter.js";
 import { writeBudgetBadge } from "./reporters/budgetBadge.js";
 import {
   renderDiffHumanReport,
   renderDiffThresholdFailure
 } from "./reporters/diffHumanReporter.js";
 import { renderDiffJsonReport } from "./reporters/diffJsonReporter.js";
+import { renderExplanation, type ExplainOptions } from "./reporters/explainReporter.js";
 import {
   budgetActual,
   renderBudgetFailure,
@@ -27,7 +33,6 @@ import {
 } from "./reporters/humanReporter.js";
 import { renderJsonReport } from "./reporters/jsonReporter.js";
 import { TokenEstimator } from "./tokens/countTokens.js";
-import type { ClaudeTokenizerMode } from "./tokens/types.js";
 import { expandHome } from "./utils/fs.js";
 import { VERSION } from "./version.js";
 import { runHook } from "./hook/hookCommand.js";
@@ -90,7 +95,7 @@ function mergeDiffRawOptions(rawOptions: unknown, rootOptions: unknown): unknown
 }
 
 function status(message: string): void {
-  process.stderr.write(`${message}\n`);
+  process.stderr.write(`${displayText(message)}\n`);
 }
 
 function printInspectionWarning(server: string, inspected: InspectedServer): void {
@@ -135,55 +140,33 @@ async function inspectServer(
   return inspected;
 }
 
-function inspectionFailures(report: TareReport): string[] {
-  const failures: string[] = [];
-  if (report.summary.configFiles === 0) {
-    failures.push("No MCP configuration found in the project. Check the working directory.");
-  } else if (report.summary.servers === 0) {
-    failures.push("No enabled MCP servers found.");
-  } else if (report.summary.tools === 0) {
-    failures.push("No tools returned.");
-  }
-  if (
-    report.metadata.staticOnly ||
-    report.summary.insufficientServers > 0 ||
-    report.servers.some((server) => server.inspectionMode !== "live")
-  ) {
-    failures.push("Live inspection incomplete for one or more servers.");
-  }
-  if (
-    report.warnings.length > 0 ||
-    report.servers.some((server) => server.inspectionMode === "live" && server.warnings.length > 0)
-  ) {
-    failures.push("Inspection produced warnings. Check the report for details.");
-  }
-  return failures;
-}
-
-async function run(rawOptions: unknown): Promise<number> {
-  const options = CliOptionsSchema.parse(normalizeRawOptions(rawOptions));
-  if (options.badge && options.budget === undefined) {
-    throw new UsageError("--badge requires --budget.");
-  }
-  if (options.badge && !options.badge.toLowerCase().endsWith(".svg")) {
-    throw new UsageError("--badge requires an .svg output path.");
-  }
-  const discovered = options.strict ? await discoverProjectConfigs() : await discoverConfigs();
+async function inspectConfigs(
+  discovered: { paths: string[]; warnings: string[] },
+  options: CliOptions,
+  mode: "analyze" | "explain" | "compare"
+): Promise<TareReport> {
   const parsedConfigs = await Promise.all(
     discovered.paths.map((configPath) => parseConfigFile(configPath))
   );
-  const parseWarnings = parsedConfigs.flatMap((config) => config.warnings);
+  const warnings = [...discovered.warnings, ...parsedConfigs.flatMap((config) => config.warnings)];
   const servers = parsedConfigs
     .flatMap((config) => config.servers)
     .filter((server) => !server.disabled);
+  const requireComplete = options.strict || mode === "compare";
+  if (requireComplete && new Set(servers.map((server) => server.name)).size !== servers.length) {
+    warnings.push("Duplicate enabled server names across project configs.");
+  }
 
   const inspectedServers: InspectedServer[] = [];
-  for (const server of servers) {
-    inspectedServers.push(await inspectServer(server, options));
+  // Fail before any configured process or endpoint runs on invalid CI input.
+  if (!requireComplete || !warnings.length) {
+    for (const server of servers) {
+      inspectedServers.push(await inspectServer(server, options));
+    }
   }
 
   // Cached desktop tools cannot establish that a CI runner inspected the configured servers.
-  const allInspectedServers = options.strict
+  const allInspectedServers = requireComplete
     ? inspectedServers
     : mergeSessionServers(inspectedServers, (await discoverSessionServers()).servers);
 
@@ -195,7 +178,7 @@ async function run(rawOptions: unknown): Promise<number> {
   const report = await analyzeServers(
     allInspectedServers,
     new TokenEstimator({
-      claudeTokenizerMode: (envClaudeTokenizer ?? options.claudeTokenizer) as ClaudeTokenizerMode,
+      claudeTokenizerMode: envClaudeTokenizer ?? options.claudeTokenizer,
       anthropicApiKey: process.env.ANTHROPIC_API_KEY,
       anthropicModel: process.env.TARE_ANTHROPIC_MODEL,
       anthropicDisabled: process.env.TARE_DISABLE_ANTHROPIC_TOKEN_API === "1",
@@ -203,14 +186,74 @@ async function run(rawOptions: unknown): Promise<number> {
       onWarning: (warning) => tokenWarnings.push(warning)
     }),
     {
+      explain: mode === "explain",
+      tokenizer: options.tokenizer,
       configFiles: discovered.paths.length,
       staticOnly: options.noExec,
-      warnings: [...discovered.warnings, ...parseWarnings]
+      warnings
     }
   );
   // Token warnings are emitted during analyzeServers while payloads are counted.
   // Append them after analysis so JSON/human reports include opt-in API fallback notices.
   report.warnings.push(...tokenWarnings);
+  return report;
+}
+
+function profileFile(value: string, previous?: string): string {
+  if (previous !== undefined || !value.trim()) {
+    throw new UsageError("Supply exactly one non-empty file path per profile.");
+  }
+  return value;
+}
+
+async function runCompare(
+  files: ProfileInputs<string> & { live?: boolean },
+  raw: unknown
+): Promise<number> {
+  const options = CliOptionsSchema.parse(normalizeRawOptions(raw));
+  if (!files.readOnly && !files.codeMode && !files.codeModeReadOnly) {
+    throw new UsageError(
+      "Supply --read-only, --code-mode or --code-mode-read-only alongside --standard."
+    );
+  }
+  if (files.live && options.noExec) throw new UsageError("--live conflicts with --no-exec.");
+  if (options.badge) throw new UsageError("Use --badge with a single inspection.");
+  if (!files.live && options.claudeTokenizer === "api") {
+    throw new UsageError("Offline comparison uses saved estimates or local token counts.");
+  }
+  const read = async (name: string) => {
+    const path = expandHome(name);
+    return files.live
+      ? inspectConfigs({ paths: [path], warnings: [] }, options, "compare")
+      : loadProfile(path);
+  };
+  const reports: ProfileInputs<TareReport> = { standard: await read(files.standard) };
+  for (const profile of profiles) {
+    const file = files[profile];
+    if (profile !== "standard" && file) reports[profile] = await read(file);
+  }
+  const result = compareProfiles(reports, options);
+  process.stdout.write(
+    options.json ? JSON.stringify(result, null, 2) + "\n" : renderComparison(result)
+  );
+  return result.passed ? 0 : 1;
+}
+
+async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<number> {
+  const options = CliOptionsSchema.parse(normalizeRawOptions(rawOptions));
+  if (options.json && (explain?.tool || explain?.top !== undefined)) {
+    throw new UsageError(
+      "JSON reports include all tools. Omit the tool selector and --top with --json."
+    );
+  }
+  if (options.badge && options.budget === undefined) {
+    throw new UsageError("--badge requires --budget.");
+  }
+  if (options.badge && !options.badge.toLowerCase().endsWith(".svg")) {
+    throw new UsageError("--badge requires an .svg output path.");
+  }
+  const discovered = options.strict ? await discoverProjectConfigs() : await discoverConfigs();
+  const report = await inspectConfigs(discovered, options, explain ? "explain" : "analyze");
   const failures = inspectionFailures(report);
   if (options.strict) {
     report.metadata.strictFailures = failures;
@@ -231,7 +274,9 @@ async function run(rawOptions: unknown): Promise<number> {
   if (options.json) {
     process.stdout.write(renderJsonReport(report));
   } else {
-    process.stdout.write(renderHumanReport(report));
+    process.stdout.write(
+      explain ? renderExplanation(report, budgetTokenizer, explain) : renderHumanReport(report)
+    );
     if (options.budget !== undefined && budgetExceeded) {
       process.stdout.write(renderBudgetFailure(report, options.budget, budgetTokenizer));
     }
@@ -384,6 +429,50 @@ export function createProgram(): Command {
     .action(async (options: unknown) => {
       const exitCode = await run(options);
       process.exitCode = exitCode;
+    });
+
+  program
+    .command("explain")
+    .description("Break down per-tool token estimates by field and schema section.")
+    .argument("[server.tool]", "Show a single fully qualified tool name.")
+    .option("--top <n>", "Show the n largest tools. Default: 5.")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Use --tokenizer openai to rank by cl100k. The default is Claude.",
+        "Use --json without a selector or --top for the complete report.",
+        "Inspection flags, --strict and --budget apply to all tools."
+      ].join("\n")
+    )
+    .action(async (tool: string | undefined, options: { top?: string }) => {
+      const top = options.top === undefined ? undefined : Number(options.top);
+      if (top !== undefined && (!Number.isSafeInteger(top) || top < 1 || tool)) {
+        throw new UsageError("Use --top with a positive integer and no tool selector.");
+      }
+      process.exitCode = await run(program.opts(), { tool, top });
+    });
+
+  program
+    .command("compare")
+    .description("Compare upfront token costs across server-provided tool catalogs.")
+    .requiredOption("--standard <file>", "Standard full-access baseline.", profileFile)
+    .option("--read-only <file>", "Standard read-only profile.", profileFile)
+    .option("--code-mode <file>", "Code mode full-access profile.", profileFile)
+    .option("--code-mode-read-only <file>", "Code mode read-only profile.", profileFile)
+    .option("--live", "Inspect the supplied trusted MCP configs, including running commands.")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Provide a tare-mcp JSON report or complete tools/list result for each profile.",
+        "Include at least one variant. Use --live for trusted configs instead.",
+        "Use --json, --tokenizer openai, --strict or --budget <tokens> for all profiles.",
+        "Access labels are supplied by you. No tools are invoked to verify permissions."
+      ].join("\n")
+    )
+    .action(async (files: ProfileInputs<string> & { live?: boolean }) => {
+      process.exitCode = await runCompare(files, program.opts());
     });
 
   program

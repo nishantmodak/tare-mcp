@@ -9,6 +9,18 @@ const TokenTotalsSchema = z
   })
   .passthrough();
 
+const BreakdownSchema = z.object({
+  fields: z.object({
+    description: TokenTotalsSchema,
+    inputSchema: TokenTotalsSchema,
+    outputSchema: TokenTotalsSchema,
+    annotations: TokenTotalsSchema,
+    metadata: TokenTotalsSchema,
+    overhead: TokenTotalsSchema
+  }),
+  schemaContributors: z.array(z.object({ path: z.string(), estimatedTokens: TokenTotalsSchema }))
+});
+
 const OptionalTokenTotalsSchema = z
   .object({
     claude: z.number().optional(),
@@ -81,7 +93,8 @@ export const TareReportSchema: z.ZodType<TareReport> = z
                 name: z.string(),
                 description: z.string().optional(),
                 estimatedTokens: TokenTotalsSchema,
-                hasInputSchema: z.boolean()
+                hasInputSchema: z.boolean(),
+                breakdown: BreakdownSchema.optional()
               })
               .passthrough()
           )
@@ -89,6 +102,17 @@ export const TareReportSchema: z.ZodType<TareReport> = z
         .passthrough()
     ),
     overlapClusters: z.array(OverlapClusterSchema),
+    optimizations: z
+      .array(
+        z.object({
+          server: z.string(),
+          tool: z.string(),
+          path: z.string(),
+          estimatedTokens: TokenTotalsSchema,
+          message: z.string()
+        })
+      )
+      .optional(),
     recommendations: z.array(
       z
         .object({
@@ -102,6 +126,7 @@ export const TareReportSchema: z.ZodType<TareReport> = z
       .object({
         staticOnly: z.boolean(),
         inspectionMode: z.enum(["live default", "static-only", "programmatic"]),
+        optimizationTokenizer: z.enum(["claude", "openai"]).optional(),
         budgetExceeded: z.boolean().optional(),
         strictFailures: z.array(z.string()).optional(),
         budgetTokens: z.number().optional(),
@@ -157,9 +182,9 @@ async function readReportText(filePath: string): Promise<string> {
 function parseJson(filePath: string, text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new ReportLoadError(filePath, `${filePath} is not valid JSON: ${reason}`);
+  } catch {
+    // JSON.parse can quote private report content in its error message.
+    throw new ReportLoadError(filePath, `${filePath} is not valid JSON.`);
   }
 }
 

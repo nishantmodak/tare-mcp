@@ -60,6 +60,16 @@ describe("diffReports", () => {
     expect(diff.warnings[0]).toContain("Base report version 0.1.0 differs");
   });
 
+  it("detects new overlaps even when dotted names have the same display label", () => {
+    const base = baseReport();
+    const head = baseReport();
+    base.overlapClusters[0].tools[0] = { server: "a.b", name: "c" };
+    head.overlapClusters[0].tools[0] = { server: "a", name: "b.c" };
+    const diff = diffReports(base, head, { basePath: "base.json", headPath: "head.json" });
+    expect(diff.overlapClusters.added).toHaveLength(1);
+    expect(diff.overlapClusters.removed).toHaveLength(1);
+  });
+
   it("uses sorted tool ids as overlap cluster identity", () => {
     const cluster = baseReport().overlapClusters[0];
     const reversed = {

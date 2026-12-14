@@ -122,6 +122,35 @@ describe("tare-mcp diff CLI", () => {
     }
   });
 
+  it("rejects contradictory saved totals before applying strict regression limits", async () => {
+    const dir = await tempDir();
+    try {
+      const file = path.join(dir.path, "broken.json");
+      const broken = baseReport();
+      broken.summary.estimatedTokens.claude = 0;
+      await writeFile(file, JSON.stringify(broken));
+      const result = await runCli(["diff", "--strict", file, file, "--max-token-increase", "0"]);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain("Inconsistent token totals");
+    } finally {
+      await dir.cleanup();
+    }
+  });
+
+  it("keeps malformed baseline contents out of CI errors", async () => {
+    const dir = await tempDir();
+    try {
+      const file = path.join(dir.path, "invalid.json");
+      await writeFile(file, '{"description": private-value}');
+      const result = await runCli(["diff", "--strict", file, file]);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain("not valid JSON");
+      expect(result.stderr).not.toContain("private-value");
+    } finally {
+      await dir.cleanup();
+    }
+  });
+
   it("exits 2 for invalid diff input", async () => {
     const result = await runCli([
       "diff",
