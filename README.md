@@ -631,7 +631,7 @@ Estimates are still estimates. The value of the baseline workflow is consistency
 
 ## CI usage
 
-Use Node.js 22.12+ (24 recommended). The `--strict` and `--badge` flags require a version of `tare-mcp` newer than 0.5.0. Install your MCP servers and provide any required credentials before running the check. Run it from the directory containing `.mcp.json`.
+Use Node.js 22.12+ (24 recommended) and `tare-mcp` 0.6.0 or later. Install your MCP servers and provide any required credentials before running the check. Run it from the directory containing `.mcp.json`.
 
 ```bash
 npx --yes tare-mcp --strict --budget 40000 --json > tare-report.json
@@ -651,7 +651,7 @@ Live inspection runs configured commands and contacts hosted endpoints. Use trus
 
 ### GitHub Action
 
-The [composite Action](action.yml) always runs in strict mode and uses the CLI from the same Git revision. It installs locked dependencies in the Action directory. Pin the Action to a reviewed commit for production.
+The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.6.0/action.yml) always runs in strict mode and uses the CLI from the same Git revision. It installs locked dependencies in the Action directory. Pin the Action to a reviewed commit for production.
 
 ```yaml
 name: MCP context budget
@@ -669,7 +669,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: nishantmodak/tare-mcp@main
+      - uses: nishantmodak/tare-mcp@v0.6.0
         id: tare
         with:
           budget: 40000

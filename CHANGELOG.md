@@ -2,11 +2,17 @@
 
 All notable changes to `tare-mcp` are documented in this file.
 
-## Unreleased
+## [0.6.0] - 2026-12-13
+
+### Added
 
 - Add `--strict` to inspect project configs only and reject incomplete live inspections in both analysis and diffs.
 - Add a composite GitHub Action for strict budget and baseline checks with a job summary.
 - Generate self-contained SVG token budget badges with `--badge <path>` and `--budget`.
+
+### Fixed
+
+- Warn about malformed server maps even when a second map is valid. Keep malformed JSON excerpts out of warnings.
 - Discard partial stderr lines when a server stops exactly at the 64 KiB capture limit.
 
 ## [0.5.0] - 2026-12-06
@@ -43,5 +49,6 @@ All notable changes to `tare-mcp` are documented in this file.
 - Include cached hosted connectors in hook telemetry and encode OTLP `int64` values as decimal strings.
 - Reject malformed and non-positive `TARE_HOOK_BUDGET` values.
 
+[0.6.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.3.0...v0.4.0
