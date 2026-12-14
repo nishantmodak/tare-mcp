@@ -1,3 +1,4 @@
+import type { ToolBreakdown } from "./explain.js";
 import type { Confidence, InspectionMode, ReportTransportKind } from "../inspectors/types.js";
 
 export type AnalyzedTool = {
@@ -79,6 +80,7 @@ export type TareReport = {
         openaiCl100k: number;
       };
       hasInputSchema: boolean;
+      breakdown?: ToolBreakdown;
     }>;
   }>;
   overlapClusters: OverlapCluster[];

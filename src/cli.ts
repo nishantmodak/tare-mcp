@@ -19,6 +19,7 @@ import {
   renderDiffThresholdFailure
 } from "./reporters/diffHumanReporter.js";
 import { renderDiffJsonReport } from "./reporters/diffJsonReporter.js";
+import { renderExplanation, type ExplainOptions } from "./reporters/explainReporter.js";
 import {
   budgetActual,
   renderBudgetFailure,
@@ -160,8 +161,13 @@ function inspectionFailures(report: TareReport): string[] {
   return failures;
 }
 
-async function run(rawOptions: unknown): Promise<number> {
+async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<number> {
   const options = CliOptionsSchema.parse(normalizeRawOptions(rawOptions));
+  if (options.json && (explain?.tool || explain?.top !== undefined)) {
+    throw new UsageError(
+      "JSON reports include all tools. Omit the tool selector and --top with --json."
+    );
+  }
   if (options.badge && options.budget === undefined) {
     throw new UsageError("--badge requires --budget.");
   }
@@ -203,6 +209,7 @@ async function run(rawOptions: unknown): Promise<number> {
       onWarning: (warning) => tokenWarnings.push(warning)
     }),
     {
+      explain: explain !== undefined,
       configFiles: discovered.paths.length,
       staticOnly: options.noExec,
       warnings: [...discovered.warnings, ...parseWarnings]
@@ -231,7 +238,9 @@ async function run(rawOptions: unknown): Promise<number> {
   if (options.json) {
     process.stdout.write(renderJsonReport(report));
   } else {
-    process.stdout.write(renderHumanReport(report));
+    process.stdout.write(
+      explain ? renderExplanation(report, budgetTokenizer, explain) : renderHumanReport(report)
+    );
     if (options.budget !== undefined && budgetExceeded) {
       process.stdout.write(renderBudgetFailure(report, options.budget, budgetTokenizer));
     }
@@ -384,6 +393,28 @@ export function createProgram(): Command {
     .action(async (options: unknown) => {
       const exitCode = await run(options);
       process.exitCode = exitCode;
+    });
+
+  program
+    .command("explain")
+    .description("Break down per-tool token estimates by field and schema section.")
+    .argument("[server.tool]", "Show a single fully qualified tool name.")
+    .option("--top <n>", "Show the n largest tools. Default: 5.")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Use --tokenizer openai to rank by cl100k. The default is Claude.",
+        "Use --json without a selector or --top for the complete report.",
+        "Inspection flags, --strict and --budget apply to all tools."
+      ].join("\n")
+    )
+    .action(async (tool: string | undefined, options: { top?: string }) => {
+      const top = options.top === undefined ? undefined : Number(options.top);
+      if (top !== undefined && (!Number.isSafeInteger(top) || top < 1 || tool)) {
+        throw new UsageError("Use --top with a positive integer and no tool selector.");
+      }
+      process.exitCode = await run(program.opts(), { tool, top });
     });
 
   program

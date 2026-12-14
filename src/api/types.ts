@@ -15,6 +15,7 @@ export type AttributedMcpToolInput = McpToolInput & {
 };
 
 export type MeasureToolsOptions = {
+  explain?: boolean;
   serverName?: string;
   budget?: number;
   claudeTokenizerMode?: ClaudeTokenizerMode;

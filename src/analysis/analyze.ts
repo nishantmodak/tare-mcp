@@ -2,11 +2,13 @@ import { VERSION } from "../version.js";
 import type { InspectedServer, ToolContextPayload } from "../inspectors/types.js";
 import { stableStringify } from "../utils/stableJson.js";
 import type { TokenEstimator } from "../tokens/countTokens.js";
+import { explainTool } from "./explain.js";
 import { buildRecommendations } from "./recommendations.js";
 import { OverlapDetector } from "./overlapDetector.js";
 import type { AnalyzedTool, TareReport } from "./types.js";
 
 export type AnalyzeOptions = {
+  explain?: boolean;
   configFiles: number;
   staticOnly: boolean;
   warnings?: string[];
@@ -30,8 +32,8 @@ function serverMetadata(server: InspectedServer): string {
 function toolPayload(
   server: InspectedServer,
   tool: InspectedServer["toolDefinitions"][number]
-): string {
-  const payload: ToolContextPayload = {
+): ToolContextPayload {
+  return {
     server: server.name,
     transport: server.transport,
     tool: {
@@ -43,8 +45,6 @@ function toolPayload(
       metadata: tool.metadata
     }
   };
-
-  return stableStringify(payload);
 }
 
 export async function analyzeServers(
@@ -64,7 +64,8 @@ export async function analyzeServers(
     const tools: TareReport["servers"][number]["tools"] = [];
 
     for (const tool of server.toolDefinitions) {
-      const estimates = await tokenEstimator.count(toolPayload(server, tool));
+      const payload = toolPayload(server, tool);
+      const estimates = await tokenEstimator.count(stableStringify(payload));
       serverClaude += estimates.claude.tokens;
       serverOpenAi += estimates.openaiCl100k.tokens;
 
@@ -84,7 +85,10 @@ export async function analyzeServers(
         name: analyzedTool.name,
         description: analyzedTool.description,
         estimatedTokens: analyzedTool.estimatedTokens,
-        hasInputSchema: analyzedTool.hasInputSchema
+        hasInputSchema: analyzedTool.hasInputSchema,
+        ...(options.explain
+          ? { breakdown: await explainTool(payload, analyzedTool.estimatedTokens) }
+          : {})
       });
 
       if (server.inspectionMode === "live" || server.inspectionMode === "programmatic") {

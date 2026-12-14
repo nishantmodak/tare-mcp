@@ -28,6 +28,7 @@ export async function measureTools(
       onWarning: (warning) => tokenWarnings.push(warning)
     }),
     {
+      explain: normalizedOptions.explain,
       configFiles: 0,
       staticOnly: false,
       inspectionMode: "programmatic"
@@ -126,6 +127,10 @@ function validateTools(tools: readonly MeasureToolInput[]): void {
 function validateOptions(options: MeasureToolsOptions): MeasureToolsOptions {
   if (!options || typeof options !== "object" || Array.isArray(options)) {
     throw new TypeError("measureTools expected options to be an object when provided.");
+  }
+
+  if (options.explain !== undefined && typeof options.explain !== "boolean") {
+    throw new TypeError("measureTools expected options.explain to be a boolean when provided.");
   }
 
   if (options.serverName !== undefined && normalizeServerName(options.serverName) === undefined) {

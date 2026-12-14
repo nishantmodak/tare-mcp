@@ -71,6 +71,7 @@ Think of it as `du -sh node_modules`, but for agent tool context.
 - [Why Token Count Is Not the Whole Problem](#why-token-count-is-not-the-whole-problem)
 - [Using tare-mcp in your agent](#using-tare-mcp-in-your-agent)
 - [CLI Quickstart](#cli-quickstart)
+- [Explain tool costs](#explain-tool-costs)
 - [Hosted MCP Quickstart](#hosted-mcp-quickstart)
 - [Scenario Examples](#scenario-examples)
 - [Example Output](#example-output)
@@ -273,6 +274,52 @@ pnpm install
 pnpm build
 pnpm dev
 ```
+
+## Explain tool costs
+
+When a tool pushes a project over budget, `tare-mcp explain` shows which parts of the definition take up space. It inspects the same servers as the normal command and ranks the five largest tools by estimated Claude tokens.
+
+```bash
+tare-mcp explain
+tare-mcp explain --top 10 --tokenizer openai
+tare-mcp explain --strict --json > report.json
+```
+
+To try the command from this checkout before the next npm release, run the following from the repository root.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+cd examples/live-stdio
+node ../../dist/cli.js explain --strict tare-live-example.summarize_text
+```
+
+```text
+tare-mcp explain — Claude token estimates
+
+~339 total = 296 in tool definitions + 43 in server metadata
+Showing 1 of 2 tools.
+
+tare-live-example.summarize_text  ~182 tokens
+  Input schema            94   52%
+  Name and wrapper        40   22%
+  Description             24   13%
+  Annotations             24   13%
+  Largest schema sections (included above)
+        38  /inputSchema/properties/maxSentences
+        32  /inputSchema/properties/text
+        15  /inputSchema/required
+
+Field estimates use local token weights scaled to each tool total.
+```
+
+The input schema accounts for 94 of this tool's 182 tokens. The 38 tokens attributed to `maxSentences` are part of those 94. Inspect that property first, then measure again after editing. Removing a field can change how adjacent text tokenizes, so its estimate is only a guide to potential savings.
+
+- Use a fully qualified `server.tool` name or `--top N` to narrow the display. Inspection, budgets and badges still cover the entire project with `--strict`.
+- Use `--json` without display filters to get all tools in the usual [diff-compatible report](#pr-regression-checks). Each tool gains `breakdown.fields` and up to three `breakdown.schemaContributors` with JSON Pointer paths. Paths can reveal property names. The breakdown omits raw schema values.
+- Use `await measureTools(tools, { explain: true })` for the same breakdown in an agent. Normal reports omit it.
+
+**How estimates work.** Local cl100k counts weight the description, input and output schemas, annotations, metadata, and the tool name and wrapper. Tare scales those shares to each tool's existing Claude and cl100k estimates. The fields sum to the original totals, and percentages round independently. Even with API-backed Claude counting, field attribution stays local and adds no API requests. Static inspection cannot explain missing definitions.
 
 ## Hosted MCP Quickstart
 
@@ -888,6 +935,16 @@ Options:
 ```
 
 ```txt
+Usage: tare-mcp explain [options] [server.tool]
+
+Break down per-tool token estimates by field and schema section.
+
+Options:
+  --top <n>    Show the n largest tools. Default: 5.
+  -h, --help   Display help.
+```
+
+```txt
 Usage: tare-mcp diff [options] [base-report] [head-report]
 
 Compare two tare-mcp JSON reports without inspecting MCP servers.
@@ -927,13 +984,13 @@ Completed:
 - [x] Programmatic API for running agents through `measureTools()`
 - [x] Programmatic JSON reports compatible with `tare-mcp diff`
 - [x] Claude Code hook (`tare-mcp hook`) for OTLP telemetry on session end
+- [x] Per-tool token breakdowns with `tare-mcp explain`
 - [x] Strict CI checks, GitHub Action and SVG token budget badges
 - [x] Cached Claude connector and plugin MCP config discovery
 
 Next:
 
 - [ ] Evaluate standard and code mode tool lists, each with full or read-only access, using server-provided profiles
-- [ ] Per-tool schema breakdown
 - [ ] Context budget config file (`tare.config.json`)
 
 Later:

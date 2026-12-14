@@ -14,6 +14,62 @@ type CliResult = {
 describe("tare-mcp analyze CLI", () => {
   const live = { command: process.execPath, args: [fixturePath("fakeStdioServer.mjs")] };
 
+  it("ranks tools and explains only the selected name in human output", async () => {
+    const home = await tempDir();
+    try {
+      await writeConfig(home.path, { live });
+      const ranked = await runCli(
+        ["explain", "--strict", "--tokenizer", "openai", "--top", "1"],
+        home.path
+      );
+      expect(ranked.code).toBe(0);
+      expect(ranked.stdout).toContain("OpenAI cl100k");
+      expect(ranked.stdout).toContain("Showing 1 of 2 tools");
+      expect(ranked.stdout).toContain("Input schema");
+      expect(ranked.stdout).toContain("/inputSchema/properties/");
+      const selected = await runCli(["explain", "live.search_code", "--strict"], home.path);
+      expect(selected.code).toBe(0);
+      expect(selected.stdout).toContain("live.search_code");
+      expect(selected.stdout).not.toContain("live.create_issue");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("keeps explain JSON parseable on budget failure and respects strict inspection", async () => {
+    const home = await tempDir();
+    try {
+      await writeConfig(home.path, { live });
+      const result = await runCli(["explain", "--strict", "--json", "--budget", "1"], home.path);
+      expect(result.code).toBe(1);
+      const report = JSON.parse(result.stdout) as TareReport;
+      expect(report.metadata.budgetExceeded).toBe(true);
+      expect(report.servers[0].tools).toHaveLength(2);
+      expect(report.servers[0].tools.every((tool) => tool.breakdown)).toBe(true);
+      const empty = await runCli(["--strict", "explain", "--no-exec"], home.path);
+      expect(empty.code).toBe(1);
+      expect(empty.stdout).toContain("No tool definitions");
+      expect(empty.stderr).toContain("Live inspection incomplete");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it.each([
+    { args: ["--top", "0"], message: "positive integer" },
+    { args: ["--top", "2", "--json"], message: "JSON reports include all tools" },
+    { args: ["missing.tool"], message: "No tool named" }
+  ])("rejects an invalid explain request: $message", async ({ args, message }) => {
+    const home = await tempDir();
+    try {
+      const result = await runCli(["explain", ...args], home.path);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain(message);
+    } finally {
+      await home.cleanup();
+    }
+  });
+
   it("excludes user configs and cached sessions only in strict mode", async () => {
     const home = await tempDir();
     try {

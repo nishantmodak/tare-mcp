@@ -9,6 +9,18 @@ const TokenTotalsSchema = z
   })
   .passthrough();
 
+const BreakdownSchema = z.object({
+  fields: z.object({
+    description: TokenTotalsSchema,
+    inputSchema: TokenTotalsSchema,
+    outputSchema: TokenTotalsSchema,
+    annotations: TokenTotalsSchema,
+    metadata: TokenTotalsSchema,
+    overhead: TokenTotalsSchema
+  }),
+  schemaContributors: z.array(z.object({ path: z.string(), estimatedTokens: TokenTotalsSchema }))
+});
+
 const OptionalTokenTotalsSchema = z
   .object({
     claude: z.number().optional(),
@@ -81,7 +93,8 @@ export const TareReportSchema: z.ZodType<TareReport> = z
                 name: z.string(),
                 description: z.string().optional(),
                 estimatedTokens: TokenTotalsSchema,
-                hasInputSchema: z.boolean()
+                hasInputSchema: z.boolean(),
+                breakdown: BreakdownSchema.optional()
               })
               .passthrough()
           )

@@ -2,6 +2,10 @@
 
 All notable changes to `tare-mcp` are documented in this file.
 
+## Unreleased
+
+- Add `tare-mcp explain` and `measureTools(tools, { explain: true })` to attribute each tool's estimated tokens to fields and highlight its largest schema sections. Existing budget totals are unchanged.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added
