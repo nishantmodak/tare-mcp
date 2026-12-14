@@ -29,7 +29,7 @@ it("keeps identifiers private by default and bounds and escapes opt-in budget ad
         {
           env: {
             ...process.env,
-            TOKENIZER: "openai",
+            TARE_INPUT_TOKENIZER: "openai",
             GITHUB_OUTPUT: path.join(tmp.path, "outputs"),
             GITHUB_STEP_SUMMARY: summary
           },

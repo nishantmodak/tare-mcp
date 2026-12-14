@@ -3,7 +3,7 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { baseReport } from "./fixtures/diffReportFixtures.js";
-import { readMaybe, tempDir } from "./testUtils.js";
+import { fixturePath, readMaybe, tempDir } from "./testUtils.js";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
@@ -13,6 +13,7 @@ async function check(cwd: string, inputs: Record<string, string>) {
   const result = spawnSync("bash", [path.join(root, ".github/check.sh")], {
     cwd,
     encoding: "utf8",
+    timeout: 12000,
     env: {
       PATH: process.env.PATH,
       HOME: cwd,
@@ -20,14 +21,16 @@ async function check(cwd: string, inputs: Record<string, string>) {
       GITHUB_STEP_SUMMARY: summary,
       GITHUB_OUTPUT: output,
       RUNNER_TEMP: cwd,
-      TOKENIZER: "openai",
-      TIMEOUT_MS: "5000",
-      COMPARE: "true",
-      LIVE: "false",
-      EXPLAIN: "false",
-      STANDARD: "standard report.json",
-      CODE_MODE: "code.json",
-      ...inputs
+      TARE_INPUT_TOKENIZER: "openai",
+      TARE_INPUT_TIMEOUT_MS: "5000",
+      TARE_INPUT_COMPARE: "true",
+      TARE_INPUT_LIVE: "false",
+      TARE_INPUT_EXPLAIN: "false",
+      TARE_INPUT_STANDARD: "standard report.json",
+      TARE_INPUT_CODE_MODE: "code.json",
+      ...Object.fromEntries(
+        Object.entries(inputs).map(([key, value]) => [`TARE_INPUT_${key}`, value])
+      )
     }
   });
   const outputs = (await readMaybe(output)) ?? "";
@@ -80,21 +83,36 @@ it("withholds tokens and private diagnostics on incomplete comparisons", async (
   }
 }, 15000);
 
-it("does not launch MCP configs without explicit live opt-in", async () => {
+it("requires explicit live opt-in and keeps config identifiers out of logs", async () => {
   const tmp = await tempDir();
   try {
-    const config = JSON.stringify({ mcpServers: { example: { command: "missing-mcp" } } });
+    const marker = path.join(tmp.path, "server.pid");
+    const config = JSON.stringify({
+      mcpServers: {
+        "private-server": {
+          command: process.execPath,
+          args: [fixturePath("fakeStdioServer.mjs")],
+          env: { FAKE_MCP_PID_FILE: marker }
+        }
+      }
+    });
     await writeFile(path.join(tmp.path, "standard report.json"), config);
     await writeFile(path.join(tmp.path, "code.json"), config);
     const result = await check(tmp.path, {});
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("Use --live");
-    expect(result.stderr).not.toContain("Inspecting");
+    expect(result.stderr).not.toContain("standard report.json");
+    expect(await readMaybe(marker)).toBeUndefined();
     expect(result.outputs).toBe("");
+    const live = await check(tmp.path, { LIVE: "true" });
+    expect(live.status).toBe(0);
+    expect(await readMaybe(marker)).toMatch(/^\d+$/);
+    expect(live.report.passed).toBe(true);
+    expect(live.stdout + live.stderr).not.toContain("private-server");
   } finally {
     await tmp.cleanup();
   }
-}, 15000);
+}, 30000);
 
 it("rejects conflicting modes and escaped paths before running any command", async () => {
   const tmp = await tempDir();
@@ -104,6 +122,8 @@ it("rejects conflicting modes and escaped paths before running any command", asy
     await writeFile(path.join(project, "standard report.json"), "{}");
     await writeFile(path.join(tmp.path, "outside.json"), "{}");
     await symlink("../outside.json", path.join(project, "code.json"));
+    await writeFile(path.join(project, "invalid\nname"), "{}");
+    await symlink("invalid\nname", path.join(project, "alias.json"));
     for (const [inputs, error] of [
       [{ COMPARE: "false" }, "require compare"],
       [{ COMPARE: "yes" }, "compare must"],
@@ -115,6 +135,7 @@ it("rejects conflicting modes and escaped paths before running any command", asy
       [{ BASELINE: "base.json" }, "cannot use"],
       [{ MAX_TOOLS: "0" }, "cannot use"],
       [{ LIVE: "true" }, "inside working-directory"],
+      [{ CODE_MODE: "alias.json" }, "inside working-directory"],
       [{ CODE_MODE: "../outside.json" }, "inside working-directory"]
     ] as const) {
       const result = await check(project, inputs);

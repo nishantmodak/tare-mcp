@@ -840,7 +840,7 @@ Replace the last step in the workflow above with this one. The example assumes y
     budget: 40000
 ```
 
-**Saved reports are the default.** Comparison reads only the named files and starts no MCP servers. Strict mode requires complete reports from live inspections. For raw `tools/list` snapshots, use the [offline CLI](#compare-saved-catalogs-offline) without `--strict`.
+**Saved reports are the default.** Comparison reads only the named files and starts no MCP servers. Strict mode checks report completeness and consistency. It cannot verify who produced the reports or whether they reflect the current commit. For a required CI check, generate them in a trusted job for the revision under test. For raw `tools/list` snapshots, use the [offline CLI](#compare-saved-catalogs-offline) without `--strict`.
 
 **For trusted live configs**, add `live: "true"` under `with` and point each file at an MCP config. This can run commands and contact endpoints. Use a trusted checkout and keep secrets away from untrusted pull requests. To try the [four-profile example](https://github.com/nishantmodak/tare-mcp/tree/v0.7.1/examples/profiles) in this repository, set `working-directory: examples/profiles` and `live: "true"` with the filenames above.
 
@@ -853,7 +853,7 @@ The job summary shows changes from standard. For the bundled example with the de
 | Code mode | 2 | 240 | -295 (-55.1%) | OK |
 | Code mode + read-only | 2 | 247 | -288 (-53.8%) | OK |
 
-Every profile, including standard, must fit the budget. An incomplete profile or budget overrun fails the step and appears in the table. The estimates cover upfront definitions and metadata. Tare does not verify access permissions. Use a separate inspection step for `explain`, `badge`, `baseline` or growth limits.
+Every profile, including standard, must fit the budget. An incomplete measurement or budget overrun fails the step and appears in the table. An unreadable or invalid input can stop the step before a report is written. The estimates cover upfront definitions and metadata. Tare does not verify access permissions. Use a separate inspection step for `explain`, `badge`, `baseline` or growth limits.
 
 #### Action inputs
 

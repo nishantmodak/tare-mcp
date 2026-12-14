@@ -3,7 +3,7 @@ import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { TareReport } from "../analysis/types.js";
-import { fixturePath, tempDir } from "./testUtils.js";
+import { fixturePath, readMaybe, tempDir } from "./testUtils.js";
 
 type CliResult = {
   code: number;
@@ -17,7 +17,9 @@ describe("tare-mcp analyze CLI", () => {
   it("only launches supplied configs with compare --live and ignores ambient config", async () => {
     const home = await tempDir();
     try {
-      await writeConfig(home.path, { unrelated: { command: "missing-mcp" } });
+      const marker = path.join(home.path, "unexpected.pid");
+      const unexpected = { ...live, env: { FAKE_MCP_PID_FILE: marker } };
+      await writeConfig(home.path, { unrelated: unexpected });
       await writeFile(path.join(home.path, "base.json"), JSON.stringify({ mcpServers: { live } }));
       await writeFile(
         path.join(home.path, "empty.json"),
@@ -30,7 +32,7 @@ describe("tare-mcp analyze CLI", () => {
       expect(offline.stderr).not.toContain("Inspecting");
       await writeFile(
         path.join(home.path, "malformed.json"),
-        JSON.stringify({ mcpServers: { malformed: { ...live, env: { BROKEN: 123 } } } })
+        JSON.stringify({ mcpServers: { unexpected, malformed: { ...live, env: { BROKEN: 123 } } } })
       );
       const result = await runCli(
         [...args, "--strict", "--live", "--code-mode", "malformed.json"],
@@ -46,8 +48,7 @@ describe("tare-mcp analyze CLI", () => {
         tokens: null,
         reason: expect.stringContaining("warnings")
       });
-      expect(result.stderr).not.toContain("Inspecting malformed");
-      expect(result.stderr).not.toContain("unrelated");
+      expect(await readMaybe(marker)).toBeUndefined();
     } finally {
       await home.cleanup();
     }

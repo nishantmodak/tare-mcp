@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeServers } from "../analysis/analyze.js";
+import { analyzeServers, measureProfile } from "../analysis/analyze.js";
 import type { InspectedServer } from "../inspectors/types.js";
 import { createStaticInspection } from "../inspectors/staticInspector.js";
 import { TokenEstimator } from "../tokens/countTokens.js";
@@ -23,6 +23,21 @@ const liveServer: InspectedServer = {
 };
 
 describe("analyzeServers", () => {
+  it("preserves measurements while skipping cross-server analysis for comparisons", async () => {
+    const servers = [liveServer, { ...liveServer, name: "github-mirror" }];
+    const counter = new TokenEstimator({ claudeTokenizerMode: "local" });
+    const options = { configFiles: 1, staticOnly: false };
+    const full = await analyzeServers(servers, counter, options);
+    const measured = await measureProfile(servers, counter, options);
+    expect(full.overlapClusters.length).toBeGreaterThan(0);
+    expect(measured).toEqual({
+      ...full,
+      generatedAt: measured.generatedAt,
+      overlapClusters: [],
+      recommendations: []
+    });
+  });
+
   it("includes dual token estimates and JSON report fields", async () => {
     const report = await analyzeServers(
       [liveServer],

@@ -10,6 +10,11 @@ All notable changes to `tare-mcp` are documented in this file.
 
 - Compare standard, read-only and code mode profiles directly in the GitHub Action. Set `compare: "true"` for saved live reports or add `live: "true"` for trusted MCP configs. The job summary shows tool counts, token deltas and per-profile budget results. Existing inspection and baseline workflows keep their defaults.
 
+### Changed
+
+- Live comparisons skip overlap analysis and recommendations. Regular inspections still compute both.
+- JSON comparisons omit server progress messages and use profile labels for saved input errors. The Action prefixes its input variables with `TARE_INPUT_` to avoid overriding workflow variables used in MCP headers.
+
 ## [0.7.0] - 2026-12-14
 
 ### Added

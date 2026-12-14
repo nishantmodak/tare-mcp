@@ -67,20 +67,20 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        COMPARE: ${{ inputs.compare }}
-        LIVE: ${{ inputs.live }}
-        STANDARD: ${{ inputs.standard }}
-        READ_ONLY: ${{ inputs.read-only }}
-        CODE_MODE: ${{ inputs.code-mode }}
-        CODE_MODE_READ_ONLY: ${{ inputs.code-mode-read-only }}
-        EXPLAIN: ${{ inputs.explain }}
-        BUDGET: ${{ inputs.budget }}
-        TOKENIZER: ${{ inputs.tokenizer }}
-        TIMEOUT_MS: ${{ inputs.timeout }}
-        BADGE: ${{ inputs.badge }}
-        BASELINE: ${{ inputs.baseline }}
-        MAX_TOKENS: ${{ inputs.max-token-increase }}
-        MAX_TOOLS: ${{ inputs.max-tool-increase }}
-        MAX_SERVERS: ${{ inputs.max-server-increase }}
-        MAX_OVERLAPS: ${{ inputs.max-overlap-increase }}
+        TARE_INPUT_COMPARE: ${{ inputs.compare }}
+        TARE_INPUT_LIVE: ${{ inputs.live }}
+        TARE_INPUT_STANDARD: ${{ inputs.standard }}
+        TARE_INPUT_READ_ONLY: ${{ inputs.read-only }}
+        TARE_INPUT_CODE_MODE: ${{ inputs.code-mode }}
+        TARE_INPUT_CODE_MODE_READ_ONLY: ${{ inputs.code-mode-read-only }}
+        TARE_INPUT_EXPLAIN: ${{ inputs.explain }}
+        TARE_INPUT_BUDGET: ${{ inputs.budget }}
+        TARE_INPUT_TOKENIZER: ${{ inputs.tokenizer }}
+        TARE_INPUT_TIMEOUT_MS: ${{ inputs.timeout }}
+        TARE_INPUT_BADGE: ${{ inputs.badge }}
+        TARE_INPUT_BASELINE: ${{ inputs.baseline }}
+        TARE_INPUT_MAX_TOKENS: ${{ inputs.max-token-increase }}
+        TARE_INPUT_MAX_TOOLS: ${{ inputs.max-tool-increase }}
+        TARE_INPUT_MAX_SERVERS: ${{ inputs.max-server-increase }}
+        TARE_INPUT_MAX_OVERLAPS: ${{ inputs.max-overlap-increase }}
       run: bash "$GITHUB_ACTION_PATH/.github/check.sh"

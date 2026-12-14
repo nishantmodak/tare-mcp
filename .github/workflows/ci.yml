@@ -91,3 +91,23 @@ jobs:
           jq -e --arg tokens "$TOKENS" '.summary.tools == 2 and (.summary.estimatedTokens.claude | tostring) == $tokens' "$REPORT"
           jq -e '.optimizations[0].tool == "summarize_text" and .servers[0].tools[0].breakdown.fields.inputSchema.claude > 0' "$REPORT"
           git diff --exit-code -- examples/live-stdio/tare-budget.svg
+          cp "$REPORT" examples/live-stdio/explained.json
+
+      - name: Compare saved reports offline with cl100k
+        id: saved
+        uses: ./
+        with:
+          working-directory: examples/live-stdio
+          compare: "true"
+          standard: baseline.json
+          read-only: explained.json
+          tokenizer: openai
+
+      - name: Verify explanations leave the same catalog's measurements unchanged
+        env:
+          REPORT: ${{ steps.saved.outputs.report }}
+          TOKENS: ${{ steps.saved.outputs.tokens }}
+        run: |
+          expected=$(jq -r '.summary.estimatedTokens.openaiCl100k' examples/live-stdio/baseline.json)
+          test "$TOKENS" = "$expected"
+          jq -e '.passed and .tokenizer == "openai" and (.profiles | length == 2) and .profiles[1].delta == 0' "$REPORT"
