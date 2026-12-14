@@ -4,7 +4,19 @@
 [![npm](https://img.shields.io/npm/v/tare-mcp?label=npm)](https://www.npmjs.com/package/tare-mcp)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Measure the MCP tool surface your agent is about to send to a model.
+Measure how many tokens your MCP tool definitions consume and catch unexpected increases in pull requests.
+
+[GitHub Action](#github-action) · [CLI quickstart](#cli-quickstart) · [Node.js API](#using-tare-mcp-in-your-agent) · [Budget badge](#token-budget-badge)
+
+**For GitHub Actions**, add this step after checking out a trusted project, setting up Node.js 24, and installing your MCP servers. The [complete workflow](#github-action) uses read-only repository permissions.
+
+```yaml
+- uses: nishantmodak/tare-mcp@v0.6.0
+  with:
+    budget: 40000
+```
+
+**For Node.js**, install the library and pass it the tools your client already loaded.
 
 ```bash
 npm install tare-mcp
@@ -550,7 +562,7 @@ Use `diff --strict` to reject incomplete inputs before comparing them. Both repo
 
 Diff mode only reads JSON files. It does not spawn stdio servers, call hosted MCP URLs, or re-run live inspection.
 
-Create an auditable baseline and commit it:
+Generate a baseline from a trusted revision. Before committing it, review the JSON for local paths, command arguments, tool descriptions, and other private details. Keep secrets out of command arguments.
 
 ```bash
 mkdir -p .tare
@@ -651,6 +663,8 @@ Live inspection runs configured commands and contacts hosted endpoints. Use trus
 
 ### GitHub Action
 
+Save the following workflow as `.github/workflows/tare.yml`. The example assumes your MCP commands are available on the runner. Add any project-specific install or build steps before the check. Use a runner with Bash, Node.js 22.12+ and npm registry access.
+
 The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.6.0/action.yml) always runs in strict mode and uses the CLI from the same Git revision. It installs locked dependencies in the Action directory. Pin the Action to a reviewed commit for production.
 
 ```yaml
@@ -676,7 +690,24 @@ jobs:
           badge: tare-budget.svg
 ```
 
-To also check for regressions, [commit a baseline](#pr-regression-checks) and add these inputs under `with`. A value of `0` rejects any increase.
+#### Action inputs
+
+All inputs are optional. With no inputs, the Action checks that the project exposes a complete live tool list. Only configured limits can fail a check for growth.
+
+| Input | Default | What it controls |
+| --- | --- | --- |
+| `working-directory` | `.` | Project directory for config discovery, server commands, baseline and badge paths |
+| `budget` | Unset | Maximum estimated tokens. A count equal to the budget passes |
+| `tokenizer` | `claude` | Use `openai` for cl100k estimates in both budget and growth checks |
+| `timeout` | `5000` | Milliseconds allowed per live server |
+| `badge` | Unset | Output path ending in `.svg`. Requires a budget |
+| `baseline` | Unset | JSON report for comparison. A baseline alone prints the diff |
+| `max-token-increase` | Unset | Allowed increase in estimated tokens |
+| `max-tool-increase` | Unset | Allowed increase in total tool count |
+| `max-server-increase` | Unset | Allowed increase in total server count |
+| `max-overlap-increase` | Unset | Allowed number of new overlap clusters |
+
+For growth limits, [commit a reviewed baseline](#pr-regression-checks) and add these inputs under `with`. A value of `0` rejects any increase.
 
 ```yaml
 baseline: .tare/baseline.json
@@ -686,12 +717,32 @@ max-server-increase: 0
 max-overlap-increase: 0
 ```
 
-Set `working-directory` for a subproject. The baseline and badge paths are relative to that directory. Both checks use `tokenizer` (`claude` by default or `openai` for cl100k). Set `timeout` in milliseconds per server (default 5000). The Action writes a GitHub job summary and exposes two outputs.
+#### Action outputs
+
+The Action writes a GitHub job summary and exposes two outputs.
 
 | Output | Value |
 | --- | --- |
 | `${{ steps.tare.outputs.tokens }}` | Selected estimate, omitted for incomplete inspections |
 | `${{ steps.tare.outputs.report }}` | Absolute path to the JSON report on the runner |
+
+#### Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| No MCP configuration found | Set `working-directory` to the directory containing the tracked config. Strict mode skips personal configs. |
+| Incomplete inspection | Check the server warning, install the command or build its entry point, and verify any required credentials on trusted runs. Increase `timeout` for slow startup. |
+| Baseline rejected | Generate both reports with `--strict --json` and the same CLI version. Check the baseline path relative to the project. |
+| Budget exceeded | Check the job summary and inspect the largest tools in the JSON report. Review changes before raising limits. |
+| Badge missing from README | Commit the SVG and reference its repository path. Files generated on a runner disappear when the job ends. |
+
+To reproduce a failure, run `npx --yes tare-mcp@0.6.0 --strict --budget 40000` from the same project directory. For a [two-tool example](https://github.com/nishantmodak/tare-mcp/tree/v0.6.0/examples/live-stdio) without credentials, run these commands in a fresh directory.
+
+```bash
+npm install --no-save --ignore-scripts tare-mcp@0.6.0
+cd node_modules/tare-mcp/examples/live-stdio
+node ../../dist/cli.js --strict --budget 40000
+```
 
 ### Token budget badge
 
@@ -881,6 +932,7 @@ Completed:
 
 Next:
 
+- [ ] Evaluate standard and code mode tool lists, each with full or read-only access, using server-provided profiles
 - [ ] Per-tool schema breakdown
 - [ ] Context budget config file (`tare.config.json`)
 
