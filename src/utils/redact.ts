@@ -38,9 +38,3 @@ export function redactText(input: unknown, secrets: string[] = []): string {
 
   return text;
 }
-
-export function isLikelyCredentialError(text: string): boolean {
-  return /(auth|credential|unauthori[sz]ed|forbidden|api key|token|permission|access denied)/i.test(
-    text
-  );
-}

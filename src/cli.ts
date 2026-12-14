@@ -2,9 +2,7 @@ import { Command } from "commander";
 import { z } from "zod";
 import { compareProfiles, profiles, type ProfileInputs } from "./analysis/compare.js";
 import { loadProfile } from "./api/loadProfile.js";
-import { displayText } from "./reporters/displayText.js";
-import { renderComparison } from "./reporters/compareReporter.js";
-import { measurementIssue } from "./analysis/measurementIssue.js";
+import { inspectionFailures } from "./analysis/inspectionFailures.js";
 import { analyzeServers } from "./analysis/analyze.js";
 import type { TareReport } from "./analysis/types.js";
 import { discoverConfigs, discoverProjectConfigs } from "./discovery/discoverConfigs.js";
@@ -18,6 +16,8 @@ import type { NormalizedServer, InspectedServer } from "./inspectors/types.js";
 import { createStaticInspection } from "./inspectors/staticInspector.js";
 import { inspectStdioServer } from "./inspectors/stdioMcpInspector.js";
 import { inspectStreamableHttpServer } from "./inspectors/streamableHttpMcpInspector.js";
+import { displayText } from "./reporters/displayText.js";
+import { renderComparison } from "./reporters/compareReporter.js";
 import { writeBudgetBadge } from "./reporters/budgetBadge.js";
 import {
   renderDiffHumanReport,
@@ -33,7 +33,6 @@ import {
 } from "./reporters/humanReporter.js";
 import { renderJsonReport } from "./reporters/jsonReporter.js";
 import { TokenEstimator } from "./tokens/countTokens.js";
-import type { ClaudeTokenizerMode } from "./tokens/types.js";
 import { expandHome } from "./utils/fs.js";
 import { VERSION } from "./version.js";
 import { runHook } from "./hook/hookCommand.js";
@@ -141,62 +140,33 @@ async function inspectServer(
   return inspected;
 }
 
-function inspectionFailures(report: TareReport): string[] {
-  const failures: string[] = [];
-  if (report.summary.configFiles === 0) {
-    failures.push("No MCP configuration found in the project. Check the working directory.");
-  } else if (report.summary.servers === 0) {
-    failures.push("No enabled MCP servers found.");
-  } else if (report.summary.tools === 0) {
-    failures.push("No tools returned.");
-  }
-  if (
-    report.metadata.staticOnly ||
-    report.summary.insufficientServers > 0 ||
-    report.servers.some((server) => server.inspectionMode !== "live")
-  ) {
-    failures.push("Live inspection incomplete for one or more servers.");
-  }
-  if (
-    report.warnings.length > 0 ||
-    report.servers.some((server) => server.inspectionMode === "live" && server.warnings.length > 0)
-  ) {
-    failures.push("Inspection produced warnings. Check the report for details.");
-  }
-  if (!failures.length) {
-    const issue = measurementIssue(report, { strict: true });
-    if (issue) failures.push(issue);
-  }
-  return failures;
-}
-
 async function inspectConfigs(
   discovered: { paths: string[]; warnings: string[] },
   options: CliOptions,
-  {
-    includeSessions = false,
-    explain = false,
-    comparing = false
-  }: { includeSessions?: boolean; explain?: boolean; comparing?: boolean } = {}
+  mode: "analyze" | "explain" | "compare"
 ): Promise<TareReport> {
   const parsedConfigs = await Promise.all(
     discovered.paths.map((configPath) => parseConfigFile(configPath))
   );
-  const parseWarnings = parsedConfigs.flatMap((config) => config.warnings);
-  // A malformed argument or header can change which profile a server exposes.
-  // Keep the warnings in the result, but never run a partially parsed profile.
+  const warnings = [...discovered.warnings, ...parsedConfigs.flatMap((config) => config.warnings)];
   const servers = parsedConfigs
-    .filter((config) => !comparing || config.warnings.length === 0)
     .flatMap((config) => config.servers)
     .filter((server) => !server.disabled);
+  const requireComplete = options.strict || mode === "compare";
+  if (requireComplete && new Set(servers.map((server) => server.name)).size !== servers.length) {
+    warnings.push("Duplicate enabled server names across project configs.");
+  }
 
   const inspectedServers: InspectedServer[] = [];
-  for (const server of servers) {
-    inspectedServers.push(await inspectServer(server, options));
+  // Fail before any configured process or endpoint runs on invalid CI input.
+  if (!requireComplete || !warnings.length) {
+    for (const server of servers) {
+      inspectedServers.push(await inspectServer(server, options));
+    }
   }
 
   // Cached desktop tools cannot establish that a CI runner inspected the configured servers.
-  const allInspectedServers = !includeSessions
+  const allInspectedServers = requireComplete
     ? inspectedServers
     : mergeSessionServers(inspectedServers, (await discoverSessionServers()).servers);
 
@@ -208,7 +178,7 @@ async function inspectConfigs(
   const report = await analyzeServers(
     allInspectedServers,
     new TokenEstimator({
-      claudeTokenizerMode: (envClaudeTokenizer ?? options.claudeTokenizer) as ClaudeTokenizerMode,
+      claudeTokenizerMode: envClaudeTokenizer ?? options.claudeTokenizer,
       anthropicApiKey: process.env.ANTHROPIC_API_KEY,
       anthropicModel: process.env.TARE_ANTHROPIC_MODEL,
       anthropicDisabled: process.env.TARE_DISABLE_ANTHROPIC_TOKEN_API === "1",
@@ -216,11 +186,11 @@ async function inspectConfigs(
       onWarning: (warning) => tokenWarnings.push(warning)
     }),
     {
-      explain,
+      explain: mode === "explain",
       tokenizer: options.tokenizer,
       configFiles: discovered.paths.length,
       staticOnly: options.noExec,
-      warnings: [...discovered.warnings, ...parseWarnings]
+      warnings
     }
   );
   // Token warnings are emitted during analyzeServers while payloads are counted.
@@ -254,7 +224,7 @@ async function runCompare(
   const read = async (name: string) => {
     const path = expandHome(name);
     return files.live
-      ? inspectConfigs({ paths: [path], warnings: [] }, options, { comparing: true })
+      ? inspectConfigs({ paths: [path], warnings: [] }, options, "compare")
       : loadProfile(path);
   };
   const reports: ProfileInputs<TareReport> = { standard: await read(files.standard) };
@@ -283,10 +253,7 @@ async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<numbe
     throw new UsageError("--badge requires an .svg output path.");
   }
   const discovered = options.strict ? await discoverProjectConfigs() : await discoverConfigs();
-  const report = await inspectConfigs(discovered, options, {
-    includeSessions: !options.strict,
-    explain: explain !== undefined
-  });
+  const report = await inspectConfigs(discovered, options, explain ? "explain" : "analyze");
   const failures = inspectionFailures(report);
   if (options.strict) {
     report.metadata.strictFailures = failures;

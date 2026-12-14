@@ -132,7 +132,7 @@ console.log(
 
 `measureTools()` returns the same `TareReport` shape as CLI JSON output, so reports can be logged, stored, or compared later with `tare-mcp diff`.
 
-`measureTools()` accepts both MCP-style `inputSchema` and Claude-style `input_schema` fields, which keeps runtime integrations thin:
+`measureTools()` accepts both MCP-style `inputSchema` and Claude-style `input_schema` fields. It counts MCP `_meta` in the metadata estimate. If both `metadata` and `_meta` are present, `metadata` takes precedence.
 
 ```ts
 const claudeTools = mcpClient.getClaudeTools();
@@ -394,7 +394,11 @@ if (!result.passed) process.exitCode = 1;
 
 ### Upgrading from 0.6.0
 
-Existing CLI commands, budgets, Action outputs and complete saved diff baselines still work. Strict checks reject duplicate server names, duplicate tools within a server and inconsistent totals. Literal strings such as `<|endoftext|>` now count as ordinary text, so catalogs containing them may need a refreshed baseline. Upgrade the npm package and pin the Action to the new revision to use the new features. Field breakdowns and ranked suggestions are opt-in. Rerun an inspection with `explain` to produce them because older reports omit the underlying schemas.
+Existing CLI commands, budgets and Action outputs still work. Upgrade the npm package and pin the Action to the new revision to use the new features.
+
+- **Check existing baselines.** Complete 0.6.0 reports work with `diff`. Recompute your baseline if tools contain literal tokenizer markers such as `<|endoftext|>` or your Node integration passes `_meta` without `metadata`. Both can change the count.
+- **Review configs.** Tare skips malformed definitions instead of dropping arguments, environment values or headers. Strict checks also reject duplicate server names, duplicate tools within a server and inconsistent totals.
+- **Opt in to explanations.** Run a fresh inspection with `explain` to generate field breakdowns and ranked suggestions. Older reports omit the underlying schemas.
 
 ## Hosted MCP Quickstart
 
@@ -612,6 +616,8 @@ Live inspection does execute configured stdio MCP server commands and calls conf
 
 Use `--no-exec` for static-only mode, but note that static-only mode is insufficient for packaged or hosted MCP servers because it cannot see exposed tool schemas.
 
+Use an HTTP or HTTPS URL without embedded credentials for hosted MCP. Supply credentials in headers and use HTTPS for remote endpoints. Tare omits HTTP error bodies from diagnostics. For the optional token API and OTLP exporter, configure the final endpoint directly. Neither follows redirects.
+
 Reports omit the configured environment and headers. Tare attempts to redact known credentials from inspection errors. Server-provided descriptions, names, command arguments and schema paths can still contain sensitive data. Review logs and reports before sharing them.
 
 ## Config discovery
@@ -771,7 +777,7 @@ Use Node.js 22.12+ (24 recommended) and `tare-mcp` 0.6.0 or later. Install your 
 npx --yes tare-mcp --strict --budget 40000 --json > tare-report.json
 ```
 
-`--strict` checks only the project files `.mcp.json`, `mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` in the working directory. It ignores home-directory configs and cached Claude sessions.
+`--strict` checks only the project files `.mcp.json`, `mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` in the working directory. It ignores home-directory configs and cached Claude sessions. A project config that resolves outside this directory through a symlink fails the check. Tare checks all discovered configs for parsing warnings and duplicate enabled names before running any commands. Explicit `compare --live` paths are handled separately, one trusted config per profile.
 
 The check exits with code 1 if any of these conditions apply.
 
@@ -782,7 +788,7 @@ The check exits with code 1 if any of these conditions apply.
 
 The JSON report includes `metadata.strictFailures` and, when a budget is set, `metadata.budgetExceeded`. Without `--strict`, incomplete inspections remain advisory.
 
-Live inspection runs configured commands and contacts hosted endpoints. Use trusted configurations and keep secrets out of untrusted pull request jobs. For a static inventory, use `--no-exec --json`. Static data cannot pass a strict check.
+Live inspection runs configured commands and contacts hosted endpoints. Strict mode validates measurements and provides no process isolation. Use trusted configurations and keep secrets out of untrusted pull request jobs. For a static inventory, use `--no-exec --json`. Static data cannot pass a strict check.
 
 ### GitHub Action
 

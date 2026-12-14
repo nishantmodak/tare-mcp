@@ -1,4 +1,4 @@
-import { measurementIssue } from "./measurementIssue.js";
+import { inspectionFailures } from "./inspectionFailures.js";
 import type { TareReport } from "./types.js";
 
 export const profileLabels = {
@@ -17,10 +17,6 @@ export type CompareOptions = {
   strict?: boolean;
 };
 
-function serverSet(report: TareReport): string {
-  return JSON.stringify(report.servers.map((s) => JSON.stringify([s.name, s.transport])).sort());
-}
-
 export function compareProfiles(inputs: ProfileInputs<TareReport>, options: CompareOptions = {}) {
   const { tokenizer = "claude", budget, strict = false } = options;
   if (typeof strict !== "boolean") throw new Error("Invalid strict option.");
@@ -30,18 +26,24 @@ export function compareProfiles(inputs: ProfileInputs<TareReport>, options: Comp
     throw new Error("Compare requires a standard profile and at least one variant.");
   }
   if (tokenizer !== "claude" && tokenizer !== "openai") throw new Error("Invalid tokenizer.");
-  if (budget !== undefined && (!Number.isSafeInteger(budget) || budget < 0))
+  if (budget !== undefined && (!Number.isSafeInteger(budget) || budget < 0)) {
     throw new Error("Invalid budget.");
+  }
   const key = tokenizer === "claude" ? "claude" : "openaiCl100k";
   const validation = { strict, requireEveryServer: true };
-  const baselineReason = measurementIssue(inputs.standard, validation);
+  const baselineReason = inspectionFailures(inputs.standard, validation)[0];
   const baseline = baselineReason ? null : inputs.standard.summary.estimatedTokens[key];
-  const baselineServers = serverSet(inputs.standard);
+  const baselineServers = new Map(inputs.standard.servers.map((s) => [s.name, s.transport]));
   const rows = requested.map((profile) => {
     const report = inputs[profile]!;
+    const failure =
+      profile === "standard" ? baselineReason : inspectionFailures(report, validation)[0];
+    const sameServers =
+      report.servers.length === baselineServers.size &&
+      report.servers.every((server) => baselineServers.get(server.name) === server.transport);
     const reason =
-      (profile === "standard" ? baselineReason : measurementIssue(report, validation)) ??
-      (baseline !== null && serverSet(report) !== baselineServers
+      failure ??
+      (baseline !== null && !sameServers
         ? "Server names or transports differ from standard"
         : null);
     const tokens = reason ? null : report.summary.estimatedTokens[key];

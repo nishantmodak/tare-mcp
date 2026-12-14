@@ -42,6 +42,33 @@ describe("inspectStreamableHttpServer", () => {
     }
   );
 
+  it("does not echo endpoint secrets or response bodies into reports", async () => {
+    const result = await inspectStreamableHttpServer(
+      httpServer({ url: "https://example.test/mcp?sig=private-query" }),
+      {
+        timeoutMs: 500,
+        fetch: async () => new Response("private-response", { status: 500 })
+      }
+    );
+    expect(result.inspectionMode).toBe("fallback-static-insufficient");
+    expect(JSON.stringify(result)).not.toContain("private-");
+    expect(result.warnings[0]).toContain("500");
+  });
+
+  it.each(["file:///example", "https://user:private-password@example.test/mcp"])(
+    "rejects invalid endpoint %s before fetch",
+    async (url) => {
+      const fetch = statusFetch(500);
+      const result = await inspectStreamableHttpServer(httpServer({ url }), {
+        fetch,
+        timeoutMs: 500
+      });
+      expect(result.inspectionMode).toBe("fallback-static-insufficient");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(JSON.stringify(result)).not.toContain("private-password");
+    }
+  );
+
   it("falls back on timeout", async () => {
     const neverFetch = vi.fn(() => new Promise<Response>(() => undefined));
 

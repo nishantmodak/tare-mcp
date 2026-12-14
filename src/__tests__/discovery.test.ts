@@ -1,10 +1,38 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { discoverConfigs, getDefaultConfigCandidates } from "../discovery/discoverConfigs.js";
+import {
+  discoverConfigs,
+  discoverProjectConfigs,
+  getDefaultConfigCandidates
+} from "../discovery/discoverConfigs.js";
 import { tempDir } from "./testUtils.js";
 
 describe("config discovery", () => {
+  it("keeps strict discovery inside the project across file and directory symlinks", async () => {
+    const tmp = await tempDir();
+    try {
+      const project = path.join(tmp.path, "project");
+      const outside = path.join(tmp.path, "outside");
+      await mkdir(project);
+      await mkdir(outside);
+      await writeFile(path.join(outside, "mcp.json"), "{}");
+      await symlink(outside, path.join(project, ".cursor"), "dir");
+      await symlink(path.join(outside, "mcp.json"), path.join(project, ".mcp.json"));
+      const inside = path.join(project, "config.json");
+      await writeFile(inside, "{}");
+      await symlink(inside, path.join(project, "mcp.json"));
+      const result = await discoverProjectConfigs(project);
+      expect(result.paths).toEqual([await realpath(inside)]);
+      expect(result.warnings.join(" ")).toContain("outside the project");
+      expect((await discoverConfigs(project, tmp.path)).paths).toContain(
+        path.join(project, ".mcp.json")
+      );
+    } finally {
+      await tmp.cleanup();
+    }
+  });
+
   it("includes expected common locations", () => {
     const cwd = "/repo";
     const home = "/home/alice";

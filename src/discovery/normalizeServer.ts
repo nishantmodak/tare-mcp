@@ -1,49 +1,31 @@
 import { z } from "zod";
 import type { NormalizedServer, TransportKind } from "../inspectors/types.js";
 
-const ServerConfigSchema = z.record(z.string(), z.unknown());
+const nonBlank = z.string().refine((value) => value.trim().length > 0);
+const stringMap = z.record(z.string(), z.string());
+const ServerConfigSchema = z.object({
+  command: nonBlank.optional(),
+  args: z.array(z.string()).optional(),
+  env: stringMap.optional(),
+  url: nonBlank.optional(),
+  headers: stringMap.optional(),
+  disabled: z.boolean().default(false),
+  transport: z.string().optional(),
+  type: z.string().optional()
+});
 
 export type NormalizeResult = {
   server?: NormalizedServer;
   warnings: string[];
 };
 
-function readStringArray(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-
-  const strings = value.filter((entry): entry is string => typeof entry === "string");
-  return strings.length === value.length ? strings : undefined;
-}
-
-function readStringRecord(value: unknown): Record<string, string> | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
-  }
-
-  const entries = Object.entries(value as Record<string, unknown>);
-  const strings = entries.filter(
-    (entry): entry is [string, string] => typeof entry[1] === "string"
-  );
-  return strings.length === entries.length ? Object.fromEntries(strings) : undefined;
-}
-
-function inferTransport(config: Record<string, unknown>): TransportKind {
-  const explicit = String(config.transport ?? config.type ?? "").toLowerCase();
-
-  if (explicit.includes("sse")) {
-    return "sse";
-  }
-
-  if (typeof config.command === "string") {
-    return "stdio";
-  }
-
-  if (typeof config.url === "string") {
-    return "streamable-http";
-  }
-
+function inferTransport(
+  config: z.infer<typeof ServerConfigSchema>,
+  explicit: string
+): TransportKind {
+  if (explicit.includes("sse")) return "sse";
+  if (config.command) return "stdio";
+  if (config.url) return "streamable-http";
   return "unknown";
 }
 
@@ -52,46 +34,21 @@ export function normalizeServer(
   rawConfig: unknown,
   sourceConfigPath: string
 ): NormalizeResult {
+  // Invalid arguments or headers can change the access a server grants. Skip
+  // the entire definition and never include raw values in a diagnostic.
+  const prefix = `${sourceConfigPath}: server "${name}"`;
   const parsed = ServerConfigSchema.safeParse(rawConfig);
-  if (!parsed.success) {
-    return {
-      warnings: [`${sourceConfigPath}: server "${name}" is malformed and was skipped.`]
-    };
+  if (!parsed.success || !name.trim()) {
+    const field = parsed.success ? "name" : parsed.error.issues[0]?.path[0];
+    const problem = field ? `has invalid ${String(field)}` : "is malformed";
+    return { warnings: [`${prefix} ${problem} and was skipped.`] };
   }
 
-  const config = parsed.data;
-  const warnings: string[] = [];
-
-  const command = typeof config.command === "string" ? config.command : undefined;
-  const url = typeof config.url === "string" ? config.url : undefined;
-  const args = readStringArray(config.args);
-  const env = readStringRecord(config.env);
-  const headers = readStringRecord(config.headers);
-
-  if (config.args !== undefined && !args) {
-    warnings.push(
-      `${sourceConfigPath}: server "${name}" has non-string args and they were ignored.`
-    );
+  const { command, args, env, url, headers, disabled } = parsed.data;
+  const declared = (parsed.data.transport ?? parsed.data.type ?? "").toLowerCase();
+  if ((command && url) || (command && declared.includes("http")) || (url && declared === "stdio")) {
+    return { warnings: [`${prefix} has conflicting transports and was skipped.`] };
   }
-
-  if (config.env !== undefined && !env) {
-    warnings.push(
-      `${sourceConfigPath}: server "${name}" has non-string env values and env was ignored.`
-    );
-  }
-
-  if (config.headers !== undefined && !headers) {
-    warnings.push(
-      `${sourceConfigPath}: server "${name}" has non-string headers and headers were ignored.`
-    );
-  }
-
-  if (!command && !url) {
-    warnings.push(
-      `${sourceConfigPath}: server "${name}" has no command or url; transport is unknown.`
-    );
-  }
-
   return {
     server: {
       name,
@@ -100,10 +57,10 @@ export function normalizeServer(
       env,
       url,
       headers,
-      disabled: config.disabled === true,
+      disabled,
       sourceConfigPath,
-      transport: inferTransport(config)
+      transport: inferTransport(parsed.data, declared)
     },
-    warnings
+    warnings: command || url ? [] : [`${prefix} has no command or URL. Transport is unknown.`]
   };
 }

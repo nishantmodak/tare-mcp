@@ -63,6 +63,7 @@ describe("exportOtlpLogs", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("https://otlp.example.com/v1/logs");
+    expect(calls[0].init.redirect).toBe("error");
     expect((calls[0].init.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok");
     expect((calls[0].init.headers as Record<string, string>)["Content-Type"]).toBe(
       "application/json"
@@ -157,6 +158,22 @@ describe("exportOtlpLogs", () => {
     ).resolves.toBeUndefined();
 
     expect(stderrWrites.length).toBeGreaterThan(0);
+  });
+
+  it("redacts configured headers and the endpoint from network errors", async () => {
+    const endpoint = "https://example.test/private-url";
+    vi.stubGlobal("fetch", async () => {
+      throw new Error(endpoint + " private-header\n::warning::");
+    });
+    const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    await exportOtlpLogs([makeRecord()], {
+      endpoint,
+      headers: { "X-Key": "private-header" },
+      serviceName: "agent"
+    });
+    const log = String(write.mock.calls.at(-1)?.[0]);
+    expect(log).toContain("[REDACTED]");
+    expect(log).not.toMatch(/private-|\n::warning::/);
   });
 
   it("writes warning to stderr on network error and does not throw", async () => {

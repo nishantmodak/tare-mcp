@@ -15,6 +15,13 @@ describe("resolveHeaderEnv", () => {
     });
   });
 
+  it("only substitutes variables defined by the environment itself", () => {
+    const env = Object.create({ INHERITED: "unintended" });
+    const result = resolveHeaderEnv({ Authorization: "${INHERITED}" }, env);
+    expect(result.missing).toEqual(["INHERITED"]);
+    expect(result.headers.Authorization).toBe("");
+  });
+
   it("reports missing header env interpolation gracefully", () => {
     const result = resolveHeaderEnv({ Authorization: "Bearer ${LAST9_MCP_TOKEN}" }, {});
 

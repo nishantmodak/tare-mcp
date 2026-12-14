@@ -1,6 +1,5 @@
 import { ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { TareReportSchema } from "../diff/loadReport.js";
-import { normalizeSdkTool } from "../inspectors/mcpTools.js";
 import { readUtf8 } from "../utils/fs.js";
 import { measureTools } from "./measureTools.js";
 
@@ -25,5 +24,5 @@ export async function loadProfile(path: string) {
       `Expected a complete tools/list result in ${path}. Combine all pages before comparing.`
     );
   }
-  return measureTools(catalog.data.tools.map(normalizeSdkTool));
+  return measureTools(catalog.data.tools);
 }

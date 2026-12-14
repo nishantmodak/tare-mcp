@@ -142,6 +142,7 @@ export class TokenEstimator {
     try {
       const response = await fetch("https://api.anthropic.com/v1/messages/count_tokens", {
         method: "POST",
+        redirect: "error",
         signal: controller.signal,
         headers: {
           "x-api-key": this.options.anthropicApiKey ?? "",

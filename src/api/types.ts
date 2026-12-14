@@ -1,14 +1,7 @@
 import type { ClaudeTokenizerMode } from "../tokens/types.js";
+import type { McpToolInput } from "../inspectors/mcpTools.js";
 
-export type McpToolInput = {
-  name: string;
-  description?: string;
-  inputSchema?: unknown;
-  input_schema?: unknown;
-  annotations?: unknown;
-  outputSchema?: unknown;
-  metadata?: unknown;
-};
+export type { McpToolInput };
 
 export type AttributedMcpToolInput = McpToolInput & {
   server: string;

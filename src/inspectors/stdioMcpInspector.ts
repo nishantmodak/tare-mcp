@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { VERSION } from "../version.js";
-import { collectSecretValues, isLikelyCredentialError, redactText } from "../utils/redact.js";
+import { collectSecretValues, redactText } from "../utils/redact.js";
 import { formatTimeout, TimeoutError, withTimeout } from "../utils/timeout.js";
 import { listAllTools } from "./mcpTools.js";
 import { createStaticInspection } from "./staticInspector.js";
@@ -31,10 +31,6 @@ function failureWarnings(
   stderr: string,
   secrets: string[]
 ): string[] {
-  const safeError = redactText(error, secrets);
-  const safeStderr = redactText(stderr, secrets).trim();
-  const combined = `${safeError}\n${safeStderr}`;
-
   if (error instanceof TimeoutError) {
     return [
       `live inspection failed after ${formatTimeout(timeoutMs)}.`,
@@ -43,21 +39,7 @@ function failureWarnings(
     ];
   }
 
-  if (isLikelyCredentialError(combined)) {
-    const warnings = [
-      "live inspection failed.",
-      "The server may require credentials or failed during startup.",
-      "Static config only sees command/args, not actual tool schemas.",
-      "Token estimate for this server is insufficient."
-    ];
-    const detail = safeStderr || safeError;
-    if (detail) {
-      warnings.push(`Sanitized error: ${detail}`);
-    }
-    return warnings;
-  }
-
-  const detail = safeStderr || safeError;
+  const detail = redactText(stderr, secrets).trim() || redactText(error, secrets);
   return [
     "live inspection failed.",
     "The server may require credentials or failed during startup.",

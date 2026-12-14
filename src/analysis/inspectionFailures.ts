@@ -1,44 +1,56 @@
 import type { TareReport } from "./types.js";
 
-// A strict budget or regression check must not accept partial or contradictory totals.
-export function measurementIssue(
+// Fixed diagnostics are safe for CI summaries. Never echo server errors here.
+export function inspectionFailures(
   report: TareReport,
-  { strict, requireEveryServer = false }: { strict: boolean; requireEveryServer?: boolean }
-): string | undefined {
+  {
+    strict = true,
+    requireEveryServer = false
+  }: { strict?: boolean; requireEveryServer?: boolean } = {}
+): string[] {
   const { summary, servers, metadata } = report;
+  const failures: string[] = [];
+  const programmatic = metadata.inspectionMode === "programmatic";
+  if (strict && programmatic) return ["Strict checks require live reports."];
   if (
     metadata.staticOnly ||
     metadata.inspectionMode === "static-only" ||
-    summary.insufficientServers !== 0
+    summary.insufficientServers ||
+    servers.some((s) => s.inspectionMode !== (programmatic ? "programmatic" : "live"))
   ) {
-    return "Live inspection incomplete";
+    failures.push("Live inspection incomplete for one or more servers.");
   }
-  const programmatic = metadata.inspectionMode === "programmatic";
-  if (strict && programmatic) return "Strict checks require live reports";
   if (
     metadata.strictFailures?.length ||
     report.warnings.length ||
     servers.some((s) => s.warnings.length)
   ) {
-    return "Inspection produced warnings or failures";
+    failures.push("Inspection produced warnings or failures. Check the report for details.");
   }
-  if (
-    !servers.length ||
-    !summary.tools ||
-    (requireEveryServer && servers.some((s) => !s.tools.length))
+  if (!Number.isSafeInteger(summary.configFiles) || summary.configFiles < 0) {
+    failures.push("Invalid config count.");
+  } else if (!programmatic && !summary.configFiles) {
+    failures.push("No MCP configuration found in the project. Check the working directory.");
+  } else if (!servers.length && !report.warnings.length) {
+    failures.push(programmatic ? "Empty tool catalog." : "No enabled MCP servers found.");
+  } else if (
+    servers.length &&
+    (!summary.tools || (requireEveryServer && servers.some((s) => !s.tools.length)))
   ) {
-    return "Empty tool catalog";
+    failures.push("No tools returned.");
   }
-  if (!Number.isSafeInteger(summary.configFiles) || summary.configFiles < (programmatic ? 0 : 1)) {
-    return "Invalid config count";
-  }
+  if (failures.length) return failures;
+  const issue = consistencyIssue(report);
+  return issue ? [issue] : [];
+}
+
+function consistencyIssue({ servers, summary, metadata }: TareReport): string | undefined {
   for (const server of servers) {
-    if (programmatic) {
-      if (server.inspectionMode !== "programmatic" || server.transport !== "programmatic") {
+    if (metadata.inspectionMode === "programmatic") {
+      if (server.transport !== "programmatic") {
         return "Inconsistent programmatic inspection";
       }
     } else if (
-      server.inspectionMode !== "live" ||
       (server.transport !== "stdio" && server.transport !== "streamable-http") ||
       server.tools.some((t) => !t.hasInputSchema)
     ) {

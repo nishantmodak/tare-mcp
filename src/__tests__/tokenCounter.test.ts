@@ -89,6 +89,10 @@ describe("TokenEstimator", () => {
     }).count("hello world");
 
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ redirect: "error" })
+    );
     expect(estimates.claude).toMatchObject({
       tokenizer: "claude-api",
       tokens: 123,

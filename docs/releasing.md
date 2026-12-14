@@ -12,7 +12,7 @@ The npm package must have a GitHub Actions trusted publisher configured with the
 - Environment name: empty
 - Allowed action: direct publishing with `npm publish`
 
-The workflow uses GitHub OIDC and does not require an `NPM_TOKEN` secret.
+Only the npm publish job has GitHub OIDC permission. No `NPM_TOKEN` secret is required. For release events, the build first checks that the tag is `v` followed by the version in `package.json`.
 
 ## Prepare the release PR
 

@@ -65,6 +65,25 @@ describe("tare-mcp analyze CLI", () => {
     }
   );
 
+  it("preflights all project files before strict inspection starts a process", async () => {
+    const home = await tempDir();
+    try {
+      const marker = path.join(home.path, "pid");
+      await writeConfig(home.path, { local: { ...live, env: { FAKE_MCP_PID_FILE: marker } } });
+      await writeFile(
+        path.join(home.path, "mcp.json"),
+        JSON.stringify({ servers: { local: live } })
+      );
+      const result = await runCli(["explain", "--strict", "--json"], home.path);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).warnings[0]).toContain("Duplicate enabled server");
+      expect(result.stderr).not.toContain("Inspecting");
+      await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await home.cleanup();
+    }
+  });
+
   it("compares snapshots offline and emits JSON on budget failure", async () => {
     const home = await tempDir();
     try {

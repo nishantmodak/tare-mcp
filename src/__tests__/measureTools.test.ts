@@ -28,6 +28,19 @@ describe("measureTools", () => {
     vi.restoreAllMocks();
   });
 
+  it("counts SDK _meta consistently without exposing the underlying value or double counting", async () => {
+    const metadata = { note: "private ".repeat(80) };
+    const canonical = await measureTools([{ ...tool("query"), metadata }], { explain: true });
+    const sdk = await measureTools([{ ...tool("query"), _meta: metadata }], { explain: true });
+    const both = await measureTools([{ ...tool("query"), metadata, _meta: { other: 1 } }], {
+      explain: true
+    });
+    expect(sdk.servers).toEqual(canonical.servers);
+    expect(both.servers).toEqual(canonical.servers);
+    expect(sdk.servers[0].tools[0].breakdown?.fields.metadata.claude).toBeGreaterThan(50);
+    expect(JSON.stringify(sdk)).not.toContain("private");
+  });
+
   it("accepts unattributed tools and groups them under the default agent server", async () => {
     const report = await measureTools([tool("search_code", "Search code")]);
 
