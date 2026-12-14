@@ -35,19 +35,22 @@ export type DiscoverConfigResult = {
   warnings: string[];
 };
 
-export async function discoverConfigs(
-  cwd = process.cwd(),
-  home = os.homedir()
-): Promise<DiscoverConfigResult> {
-  const warnings: string[] = [];
-  const localMatches = await fg(LOCAL_CONFIG_PATTERNS, {
+export async function discoverProjectConfigs(cwd = process.cwd()): Promise<DiscoverConfigResult> {
+  const paths = await fg(LOCAL_CONFIG_PATTERNS, {
     cwd,
     absolute: true,
     onlyFiles: true,
     dot: true,
     unique: true
   });
+  return { paths: paths.sort(), warnings: [] };
+}
 
+export async function discoverConfigs(
+  cwd = process.cwd(),
+  home = os.homedir()
+): Promise<DiscoverConfigResult> {
+  const project = await discoverProjectConfigs(cwd);
   const homeCandidates = HOME_CONFIG_PATTERNS.map((candidate) => expandHome(candidate, home));
   const homeMatches: string[] = [];
 
@@ -65,8 +68,8 @@ export async function discoverConfigs(
     unique: true
   });
 
-  const paths = [...new Set([...localMatches, ...homeMatches, ...homeGlobMatches])].sort();
-  return { paths, warnings };
+  const paths = [...new Set([...project.paths, ...homeMatches, ...homeGlobMatches])].sort();
+  return { paths, warnings: project.warnings };
 }
 
 async function isFile(candidate: string): Promise<boolean> {

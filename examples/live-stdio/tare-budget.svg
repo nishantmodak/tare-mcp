@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="230" height="20" role="img" aria-label="tare-mcp · Claude estimate · 339 / 40,000 tokens">
-  <title>tare-mcp · Claude estimate · 339 / 40,000 tokens</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="230" height="20" viewBox="0 0 230 20" role="img" aria-label="tare-mcp · Claude estimate · 339 / 40,000 tokens · within budget">
+  <title>tare-mcp · Claude estimate · 339 / 40,000 tokens · within budget</title>
   <clipPath id="badge"><rect width="230" height="20" rx="4"/></clipPath>
   <g clip-path="url(#badge)">
     <path fill="#1d2939" d="M0 0h81v20H0z"/>

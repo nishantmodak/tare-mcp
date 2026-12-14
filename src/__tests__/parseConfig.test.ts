@@ -107,9 +107,19 @@ describe("parseConfigText", () => {
   });
 
   it("produces warnings for malformed config instead of crashing", () => {
-    const parsed = parseConfigText("{", "/tmp/bad.json");
+    const parsed = parseConfigText('{"token": invalid-secret-value}', "/tmp/bad.json");
+    expect(parsed.warnings.join(" ")).not.toContain("invalid-secret-value");
     expect(parsed.servers).toEqual([]);
     expect(parsed.warnings[0]).toContain("malformed JSON");
+  });
+
+  it("warns on a malformed map even when a second map is usable", () => {
+    const parsed = parseConfigText(
+      JSON.stringify({ servers: [], mcpServers: { live: { command: "node" } } }),
+      "mcp.json"
+    );
+    expect(parsed.servers).toHaveLength(1);
+    expect(parsed.warnings).toEqual(["mcp.json: servers must be a JSON object."]);
   });
 
   it("prefers a later enabled server over an earlier disabled duplicate", () => {

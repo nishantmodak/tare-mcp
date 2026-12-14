@@ -11,10 +11,7 @@ export type ParsedConfig = {
   warnings: string[];
 };
 
-function readServerMap(
-  raw: Record<string, unknown>,
-  keyPath: string
-): Record<string, unknown> | undefined {
+function readServerMap(raw: Record<string, unknown>, keyPath: string): unknown {
   const segments = keyPath.split(".");
   let current: unknown = raw;
 
@@ -26,11 +23,7 @@ function readServerMap(
     current = (current as Record<string, unknown>)[segment];
   }
 
-  if (!current || typeof current !== "object" || Array.isArray(current)) {
-    return undefined;
-  }
-
-  return current as Record<string, unknown>;
+  return current;
 }
 
 export function parseConfigText(text: string, sourceConfigPath: string): ParsedConfig {
@@ -38,11 +31,11 @@ export function parseConfigText(text: string, sourceConfigPath: string): ParsedC
 
   try {
     raw = JSON.parse(text);
-  } catch (error) {
+  } catch {
     return {
       path: sourceConfigPath,
       servers: [],
-      warnings: [`${sourceConfigPath}: malformed JSON (${(error as Error).message}).`]
+      warnings: [`${sourceConfigPath}: malformed JSON.`]
     };
   }
 
@@ -55,18 +48,21 @@ export function parseConfigText(text: string, sourceConfigPath: string): ParsedC
     };
   }
 
-  const config = parsed.data;
-  const maps = [
-    readServerMap(config, "mcpServers"),
-    readServerMap(config, "servers"),
-    readServerMap(config, "mcp.servers")
-  ].filter((entry): entry is Record<string, unknown> => Boolean(entry));
-
   const servers: NormalizedServer[] = [];
   const warnings: string[] = [];
   const serverIndexes = new Map<string, number>();
+  let foundMap = false;
 
-  for (const map of maps) {
+  for (const key of ["mcpServers", "servers", "mcp.servers"]) {
+    const map = readServerMap(parsed.data, key);
+    if (map === undefined) {
+      continue;
+    }
+    foundMap = true;
+    if (!map || typeof map !== "object" || Array.isArray(map)) {
+      warnings.push(`${sourceConfigPath}: ${key} must be a JSON object.`);
+      continue;
+    }
     for (const [name, serverConfig] of Object.entries(map)) {
       const existingIndex = serverIndexes.get(name);
       const existing = existingIndex === undefined ? undefined : servers[existingIndex];
@@ -98,7 +94,7 @@ export function parseConfigText(text: string, sourceConfigPath: string): ParsedC
     }
   }
 
-  if (maps.length === 0) {
+  if (!foundMap) {
     warnings.push(`${sourceConfigPath}: no MCP server map found.`);
   }
 

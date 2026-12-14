@@ -103,6 +103,7 @@ export const TareReportSchema: z.ZodType<TareReport> = z
         staticOnly: z.boolean(),
         inspectionMode: z.enum(["live default", "static-only", "programmatic"]),
         budgetExceeded: z.boolean().optional(),
+        strictFailures: z.array(z.string()).optional(),
         budgetTokens: z.number().optional(),
         budgetTokenizer: z.enum(["claude", "openai"]).optional()
       })

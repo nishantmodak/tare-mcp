@@ -34,7 +34,7 @@ outputs:
     description: Absolute path to the JSON report on the runner.
     value: ${{ steps.check.outputs.report }}
   tokens:
-    description: Estimated tokens for the selected tokenizer.
+    description: Estimated tokens for the selected tokenizer. Unset for incomplete inspections.
     value: ${{ steps.check.outputs.tokens }}
 
 runs:
@@ -79,18 +79,12 @@ runs:
         echo "report=$report" >> "$GITHUB_OUTPUT"
         result=0
         "${cli[@]}" "${args[@]}" > "$report" || result=$?
-        if [[ -s "$report" ]]; then
-          node - "$report" <<'NODE'
-        const fs = require("node:fs");
-        const { summary, metadata } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-        const tokenizer = process.env.TOKENIZER;
-        const tokens = summary.estimatedTokens[tokenizer === "openai" ? "openaiCl100k" : "claude"];
-        fs.appendFileSync(process.env.GITHUB_OUTPUT, `tokens=${tokens}\n`);
-        console.log(`${summary.tools} tools, ~${tokens} ${tokenizer} tokens`);
-        if (metadata.budgetExceeded) console.error(`::error::Token budget exceeded (${tokens} > ${metadata.budgetTokens})`);
-        NODE
+        if [[ ! -s "$report" ]]; then
+          echo "::error::tare-mcp did not produce a report."
+          exit 1
         fi
+        node "$GITHUB_ACTION_PATH/src/reporters/actionSummary.mjs" "$report"
         if [[ "$result" != 0 ]]; then exit "$result"; fi
         if [[ -n "$BASELINE" ]]; then
-          "${cli[@]}" diff "--base=$BASELINE" "--head=$report" "--tokenizer=$TOKENIZER" "${limits[@]}"
+          "${cli[@]}" diff --strict "--base=$BASELINE" "--head=$report" "--tokenizer=$TOKENIZER" "${limits[@]}"
         fi

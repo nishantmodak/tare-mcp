@@ -546,6 +546,8 @@ Secrets from env vars and headers are redacted.
 
 `tare-mcp diff` compares two `tare-mcp --json` reports. It is built for pull requests: generate a fresh report in CI, compare it to a committed baseline, and fail when the MCP surface grows beyond a threshold.
 
+Use `diff --strict` to reject incomplete inputs before comparing them. Both reports must describe live servers with at least one tool in total and no warnings. Invalid inputs exit with code 2. For programmatic reports from `measureTools()`, omit `--strict` on the diff command.
+
 Diff mode only reads JSON files. It does not spawn stdio servers, call hosted MCP URLs, or re-run live inspection.
 
 Create an auditable baseline and commit it:
@@ -560,7 +562,7 @@ Compare the current branch against that baseline:
 
 ```bash
 npx tare-mcp --strict --json > tare-report.json
-npx tare-mcp diff --base .tare/baseline.json --head tare-report.json
+npx tare-mcp diff --strict --base .tare/baseline.json --head tare-report.json
 ```
 
 Example output:
@@ -612,7 +614,7 @@ The selected tokenizer applies to threshold math and to the server/tool detail s
 Human output shows new servers, removed servers, largest changes to existing servers, new tools, removed tools, changed tools, and overlap-cluster changes. JSON output is available for automation:
 
 ```bash
-npx tare-mcp diff --base .tare/baseline.json --head tare-report.json --json
+npx tare-mcp diff --strict --base .tare/baseline.json --head tare-report.json --json
 ```
 
 When a growth is intentional, regenerate `.tare/baseline.json` on the accepted setup and commit that change in the same PR.
@@ -635,7 +637,15 @@ Use Node.js 22.12+ (24 recommended). The `--strict` and `--badge` flags require 
 npx --yes tare-mcp --strict --budget 40000 --json > tare-report.json
 ```
 
-`--strict` exits with code 1 if there is no configuration, no enabled server, no tools in total, any static fallback, or any report warning (including configuration and tokenizer warnings). It ignores cached Claude sessions. A failed check still produces JSON with `metadata.strictFailures` and, when a budget is set, `metadata.budgetExceeded`. Without `--strict`, incomplete inspections remain advisory.
+`--strict` checks only the project files `.mcp.json`, `mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` in the working directory. It ignores home-directory configs and cached Claude sessions.
+
+The check exits with code 1 if any of these conditions apply.
+
+- No project config, no enabled servers, or zero tools across all servers
+- A server falls back to static inspection, or the report contains warnings
+- The selected token estimate exceeds the budget
+
+The JSON report includes `metadata.strictFailures` and, when a budget is set, `metadata.budgetExceeded`. Without `--strict`, incomplete inspections remain advisory.
 
 Live inspection runs configured commands and contacts hosted endpoints. Use trusted configurations and keep secrets out of untrusted pull request jobs. For a static inventory, use `--no-exec --json`. Static data cannot pass a strict check.
 
@@ -676,7 +686,12 @@ max-server-increase: 0
 max-overlap-increase: 0
 ```
 
-Set `working-directory` for a subproject. The baseline and badge paths are relative to that directory. Both checks use `tokenizer` (`claude` by default or `openai` for cl100k). Set `timeout` in milliseconds per server (default 5000). Later steps can read `${{ steps.tare.outputs.tokens }}` and the local JSON file at `${{ steps.tare.outputs.report }}`.
+Set `working-directory` for a subproject. The baseline and badge paths are relative to that directory. Both checks use `tokenizer` (`claude` by default or `openai` for cl100k). Set `timeout` in milliseconds per server (default 5000). The Action writes a GitHub job summary and exposes two outputs.
+
+| Output | Value |
+| --- | --- |
+| `${{ steps.tare.outputs.tokens }}` | Selected estimate, omitted for incomplete inspections |
+| `${{ steps.tare.outputs.report }}` | Absolute path to the JSON report on the runner |
 
 ### Token budget badge
 
@@ -684,7 +699,7 @@ This badge measures the [two-tool stdio example](examples/live-stdio) against a 
 
 [![tare-mcp example token budget](examples/live-stdio/tare-budget.svg)](examples/live-stdio)
 
-Generate your own SVG locally with the CLI or use the Action's `badge` input above.
+Generate your own SVG locally with the CLI or use the Action's `badge` input above. Both accept an `.svg` path and create missing parent directories.
 
 ```bash
 npx --yes tare-mcp --strict --budget 40000 --badge tare-budget.svg
@@ -811,7 +826,7 @@ MCP made tools easy to connect. It did not make them cheap to carry.
 
 Options:
   --no-exec                    Static-only mode. Does not spawn MCP servers or call hosted MCP URLs.
-  --strict                     Require live inspection, at least one tool and no report warnings.
+  --strict                     Inspect project configs only. Require live tools and no warnings.
   --badge <path>               Write an SVG token budget badge. Requires --budget.
   --timeout <ms>               Live inspection timeout per server. Default: 5000.
   --budget <tokens>            Fail if estimated context weight exceeds budget.
@@ -827,6 +842,7 @@ Usage: tare-mcp diff [options] [base-report] [head-report]
 Compare two tare-mcp JSON reports without inspecting MCP servers.
 
 Options:
+  --strict                           Require complete live inspections in both reports.
   --base <path>                      Baseline JSON report from tare-mcp --json.
   --head <path>                      Head JSON report from tare-mcp --json.
   --json                             Output JSON diff report.

@@ -1,9 +1,8 @@
-import { writeFile } from "node:fs/promises";
 import { Command } from "commander";
 import { z } from "zod";
 import { analyzeServers } from "./analysis/analyze.js";
 import type { TareReport } from "./analysis/types.js";
-import { discoverConfigs } from "./discovery/discoverConfigs.js";
+import { discoverConfigs, discoverProjectConfigs } from "./discovery/discoverConfigs.js";
 import { discoverSessionServers, mergeSessionServers } from "./discovery/discoverSessionServers.js";
 import { parseConfigFile } from "./discovery/parseConfig.js";
 import { buildDiffRecommendations, diffReports } from "./diff/diffReports.js";
@@ -14,7 +13,7 @@ import type { NormalizedServer, InspectedServer } from "./inspectors/types.js";
 import { createStaticInspection } from "./inspectors/staticInspector.js";
 import { inspectStdioServer } from "./inspectors/stdioMcpInspector.js";
 import { inspectStreamableHttpServer } from "./inspectors/streamableHttpMcpInspector.js";
-import { renderBudgetBadge } from "./reporters/budgetBadge.js";
+import { writeBudgetBadge } from "./reporters/budgetBadge.js";
 import {
   renderDiffHumanReport,
   renderDiffThresholdFailure
@@ -47,6 +46,7 @@ const CliOptionsSchema = z.object({
 type CliOptions = z.infer<typeof CliOptionsSchema>;
 
 const DiffOptionsSchema = z.object({
+  strict: z.boolean().default(false),
   base: z.string().optional(),
   head: z.string().optional(),
   json: z.boolean().default(false),
@@ -83,6 +83,7 @@ function mergeDiffRawOptions(rawOptions: unknown, rootOptions: unknown): unknown
 
   return {
     ...raw,
+    strict: raw.strict === true || root.strict === true,
     json: raw.json === true || root.json === true,
     tokenizer: raw.tokenizer ?? root.tokenizer
   };
@@ -137,16 +138,23 @@ async function inspectServer(
 function inspectionFailures(report: TareReport): string[] {
   const failures: string[] = [];
   if (report.summary.configFiles === 0) {
-    failures.push("No MCP configuration found.");
+    failures.push("No MCP configuration found in the project. Check the working directory.");
   } else if (report.summary.servers === 0) {
     failures.push("No enabled MCP servers found.");
   } else if (report.summary.tools === 0) {
     failures.push("No tools returned.");
   }
-  if (report.summary.insufficientServers > 0) {
+  if (
+    report.metadata.staticOnly ||
+    report.summary.insufficientServers > 0 ||
+    report.servers.some((server) => server.inspectionMode !== "live")
+  ) {
     failures.push("Live inspection incomplete for one or more servers.");
   }
-  if (report.warnings.length > 0) {
+  if (
+    report.warnings.length > 0 ||
+    report.servers.some((server) => server.inspectionMode === "live" && server.warnings.length > 0)
+  ) {
     failures.push("Inspection produced warnings. Check the report for details.");
   }
   return failures;
@@ -157,7 +165,10 @@ async function run(rawOptions: unknown): Promise<number> {
   if (options.badge && options.budget === undefined) {
     throw new UsageError("--badge requires --budget.");
   }
-  const discovered = await discoverConfigs();
+  if (options.badge && !options.badge.toLowerCase().endsWith(".svg")) {
+    throw new UsageError("--badge requires an .svg output path.");
+  }
+  const discovered = options.strict ? await discoverProjectConfigs() : await discoverConfigs();
   const parsedConfigs = await Promise.all(
     discovered.paths.map((configPath) => parseConfigFile(configPath))
   );
@@ -209,20 +220,12 @@ async function run(rawOptions: unknown): Promise<number> {
   }
 
   const budgetTokenizer = options.tokenizer as BudgetTokenizer;
-  const budgetExceeded =
-    options.budget !== undefined && budgetActual(report, budgetTokenizer) > options.budget;
+  const actual = budgetActual(report, budgetTokenizer);
+  const budgetExceeded = options.budget !== undefined && actual > options.budget;
   if (options.budget !== undefined) {
     report.metadata.budgetTokens = options.budget;
     report.metadata.budgetTokenizer = budgetTokenizer;
     report.metadata.budgetExceeded = budgetExceeded;
-    if (options.badge) {
-      const badge = renderBudgetBadge(
-        failures.length ? undefined : budgetActual(report, budgetTokenizer),
-        options.budget,
-        budgetTokenizer
-      );
-      await writeFile(options.badge, badge);
-    }
   }
 
   if (options.json) {
@@ -234,6 +237,14 @@ async function run(rawOptions: unknown): Promise<number> {
     }
   }
 
+  if (options.badge && options.budget !== undefined) {
+    await writeBudgetBadge(
+      options.badge,
+      failures.length ? undefined : actual,
+      options.budget,
+      budgetTokenizer
+    );
+  }
   return budgetExceeded || (options.strict && failures.length > 0) ? 1 : 0;
 }
 
@@ -249,6 +260,17 @@ async function runDiff(
       loadReport(expandHome(paths.basePath)),
       loadReport(expandHome(paths.headPath))
     ]);
+    if (options.strict) {
+      for (const input of [base, head]) {
+        const failures = inspectionFailures(input.report);
+        if (failures.length > 0) {
+          throw new ReportLoadError(
+            input.path,
+            `${input.path} failed --strict. ${failures.join(" ")}`
+          );
+        }
+      }
+    }
     const tokenizer = options.tokenizer as DiffTokenizer;
     const report = diffReports(base.report, head.report, {
       basePath: base.path,
@@ -348,7 +370,7 @@ export function createProgram(): Command {
     )
     .version(VERSION)
     .option("--no-exec", "Static-only mode. Does not spawn MCP servers or call hosted MCP URLs.")
-    .option("--strict", "Require live inspection, at least one tool and no report warnings.")
+    .option("--strict", "Inspect project configs only. Require live tools and no warnings.")
     .option("--badge <path>", "Write an SVG token budget badge. Requires --budget.")
     .option("--timeout <ms>", "Live inspection timeout per server. Default: 5000.", "5000")
     .option("--budget <tokens>", "Fail if estimated context weight exceeds budget.")
@@ -369,6 +391,7 @@ export function createProgram(): Command {
     .description("Compare two tare-mcp JSON reports without inspecting MCP servers.")
     .argument("[base-report]", "Baseline JSON report from tare-mcp --json.")
     .argument("[head-report]", "Head JSON report from tare-mcp --json.")
+    .option("--strict", "Require complete live inspections in both reports.")
     .option("--base <path>", "Baseline JSON report from tare-mcp --json.")
     .option("--head <path>", "Head JSON report from tare-mcp --json.")
     .option("--json", "Output JSON diff report.")

@@ -1,6 +1,26 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { BudgetTokenizer } from "./humanReporter.js";
 
-export function renderBudgetBadge(
+export async function writeBudgetBadge(
+  path: string,
+  actual: number | undefined,
+  budget: number,
+  tokenizer: BudgetTokenizer
+): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  // Replace the badge atomically without following an existing output symlink.
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, renderBudgetBadge(actual, budget, tokenizer), { flag: "wx" });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+function renderBudgetBadge(
   actual: number | undefined,
   budget: number,
   tokenizer: BudgetTokenizer
@@ -11,10 +31,12 @@ export function renderBudgetBadge(
       ? "incomplete"
       : `${actual.toLocaleString("en-US")} / ${budget.toLocaleString("en-US")} tokens`;
   const color = actual === undefined ? "#655023" : actual > budget ? "#b42335" : "#08775d";
-  const title = `tare-mcp · ${label} estimate · ${value}`;
+  const status =
+    actual === undefined ? "" : actual > budget ? " · over budget" : " · within budget";
+  const title = `tare-mcp · ${label} estimate · ${value}${status}`;
   const right = 16 + value.length * 7;
   const width = 81 + right;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20" role="img" aria-label="${title}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20" viewBox="0 0 ${width} 20" role="img" aria-label="${title}">
   <title>${title}</title>
   <clipPath id="badge"><rect width="${width}" height="20" rx="4"/></clipPath>
   <g clip-path="url(#badge)">

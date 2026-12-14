@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { TareReport } from "../analysis/types.js";
@@ -14,7 +14,7 @@ type CliResult = {
 describe("tare-mcp analyze CLI", () => {
   const live = { command: process.execPath, args: [fixturePath("fakeStdioServer.mjs")] };
 
-  it("ignores cached sessions in strict mode and preserves default behavior", async () => {
+  it("excludes user configs and cached sessions only in strict mode", async () => {
     const home = await tempDir();
     try {
       const cache = path.join(home.path, "Library/Application Support/Claude/claude-code-sessions");
@@ -25,13 +25,18 @@ describe("tare-mcp analyze CLI", () => {
           remoteMcpServersConfig: [{ uuid: "1", name: "cached", tools: [{ name: "search" }] }]
         })
       );
+      await writeFile(
+        path.join(home.path, ".claude.json"),
+        JSON.stringify({ mcpServers: { personal: live } })
+      );
       const normal = await runCli(["--json"], home.path);
       expect(normal.code).toBe(0);
-      expect(JSON.parse(normal.stdout).summary.tools).toBe(1);
+      expect(JSON.parse(normal.stdout).summary.tools).toBe(3);
 
       const strict = await runCli(["--strict", "--json"], home.path);
       expect(strict.code).toBe(1);
       expect(strict.stderr).toContain("No MCP configuration");
+      expect(strict.stderr).not.toContain("Inspecting personal");
       expect(JSON.parse(strict.stdout).summary.tools).toBe(0);
     } finally {
       await home.cleanup();
@@ -57,7 +62,7 @@ describe("tare-mcp analyze CLI", () => {
     const home = await tempDir();
     try {
       await writeConfig(home.path, servers);
-      const badge = path.join(home.path, "badge.svg");
+      const badge = path.join(home.path, "docs", "badge.svg");
       const result = await runCli(
         ["--strict", "--json", "--badge", badge, "--budget", "40000", ...(flags ?? [])],
         home.path
@@ -79,7 +84,7 @@ describe("tare-mcp analyze CLI", () => {
       const home = await tempDir();
       try {
         await writeConfig(home.path, { live });
-        const badge = path.join(home.path, "badge.svg");
+        const badge = path.join(home.path, "docs", "badge.svg");
         const result = await runCli(
           [
             "--json",
@@ -108,6 +113,38 @@ describe("tare-mcp analyze CLI", () => {
       }
     }
   );
+
+  it("replaces a badge symlink without overwriting its target", async () => {
+    const home = await tempDir();
+    try {
+      const target = path.join(home.path, "keep.txt");
+      const badge = path.join(home.path, "badge.svg");
+      await writeFile(target, "keep");
+      await symlink(target, badge);
+      const result = await runCli(["--badge", badge, "--budget", "10"], home.path);
+      expect(result.code).toBe(0);
+      expect(await readFile(badge, "utf8")).toContain("incomplete");
+      expect(await readFile(target, "utf8")).toBe("keep");
+    } finally {
+      await home.cleanup();
+    }
+  });
+
+  it("preserves the JSON report if the badge cannot be written", async () => {
+    const home = await tempDir();
+    try {
+      await writeConfig(home.path, { live });
+      const result = await runCli(
+        ["--strict", "--json", "--budget", "40000", "--badge", ".mcp.json/badge.svg"],
+        home.path
+      );
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout).summary.tools).toBe(2);
+      expect(result.stderr).toContain(".mcp.json");
+    } finally {
+      await home.cleanup();
+    }
+  });
 
   it("rejects --badge without a budget before inspection", async () => {
     const home = await tempDir();
@@ -143,9 +180,7 @@ describe("tare-mcp analyze CLI", () => {
 });
 
 async function writeConfig(home: string, mcpServers: Record<string, unknown>) {
-  const dir = path.join(home, ".claude");
-  await mkdir(dir);
-  await writeFile(path.join(dir, "mcp.json"), JSON.stringify({ mcpServers }));
+  await writeFile(path.join(home, ".mcp.json"), JSON.stringify({ mcpServers }));
 }
 
 function runCli(args: string[], home: string): Promise<CliResult> {
