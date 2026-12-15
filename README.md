@@ -8,7 +8,7 @@
 
 ## CLI quickstart
 
-With Node.js 22.12 or later, run this in a project whose `.mcp.json` you trust.
+With Node.js 22.12 or later, run this in a project whose `.mcp.json` you trust. If you don't have one, [try Microsoft Learn](#try-microsoft-learn).
 
 ```bash
 npx tare-mcp explain --strict
@@ -20,7 +20,7 @@ Tare lists the tools and shows what each one costs. `--strict` checks only this 
 
 | Section | Jump to |
 | --- | --- |
-| [Worked example](#try-the-example) | [What changed in this PR?](#what-changed-in-this-pr) |
+| [Try Microsoft Learn](#try-microsoft-learn) | [Local example](#two-tool-example) · [What changed in this PR?](#what-changed-in-this-pr) |
 | [CLI reference](#cli-reference) | [Config discovery](#config-discovery) · [Hosted servers](#hosted-mcp-servers) · [Strict checks](#strict-checks) |
 | [Explain tool costs](#explain-tool-costs) | [JSON reports](#json-usage) · [Diff two reports](#pr-regression-checks) · [Field attribution](#field-attribution) |
 | [Compare profiles](#compare-profiles) | [Saved catalogs](#compare-saved-catalogs-offline) · [Live comparison](#try-all-four-profiles-live) |
@@ -30,7 +30,38 @@ Tare lists the tools and shows what each one costs. `--strict` checks only this 
 | [Claude Code hook](#claude-code-hook) | [OTLP settings](#environment-variables) |
 | [Accuracy](#accuracy) | [Privacy](#privacy) · [Upgrading](#upgrading) · [Performance](#measure-performance) · [Roadmap](#roadmap) |
 
-## Try the example
+## Try Microsoft Learn
+
+The [Microsoft Learn MCP server](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference) is public. You don't need an API key. Paste this into Bash or Zsh to try it in a temporary directory without touching your project's config.
+
+```bash
+(
+  cd "$(mktemp -d)" || exit 1
+  cat > .mcp.json <<'JSON'
+{
+  "mcpServers": {
+    "learn": {
+      "type": "http",
+      "url": "https://learn.microsoft.com/api/mcp"
+    }
+  }
+}
+JSON
+  npx --yes tare-mcp@0.8.0 explain --strict --timeout 15000
+)
+```
+
+When we ran this, Tare estimated **1,530 Claude tokens** before the first search. The three tool definitions accounted for 1,499 tokens and the server metadata added 31.
+
+| Tool | Estimated tokens |
+| --- | ---: |
+| `microsoft_code_sample_search` | 613 |
+| `microsoft_docs_search` | 507 |
+| `microsoft_docs_fetch` | 379 |
+
+For `microsoft_docs_fetch`, the description alone took 229 of the 379 tokens. Microsoft can change the tools, so your numbers may differ.
+
+## Two-tool example
 
 The [example server](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/live-stdio) has two tools and needs no credentials. Start in an empty directory.
 
@@ -123,7 +154,7 @@ On macOS, ordinary discovery also reads cached connector definitions under `~/Li
 
 ### Hosted MCP servers
 
-Tare supports stdio and Streamable HTTP. Legacy SSE endpoints fall back to an incomplete inspection. For a hosted server, put the endpoint and header template in `.mcp.json`.
+Tare supports stdio and Streamable HTTP. Legacy SSE endpoints fall back to an incomplete inspection. For a public endpoint, see [Microsoft Learn](#try-microsoft-learn). If the server requires a bearer token, put the endpoint and header template in `.mcp.json`.
 
 ```json
 {
@@ -157,7 +188,7 @@ Tare suggests at most one edit per tool. It considers descriptions, metadata and
 
 ### JSON usage
 
-To extract the totals from the [two-tool example](#try-the-example) with `jq`, run this before editing the server.
+To extract the totals from the [two-tool example](#two-tool-example) with `jq`, run this before editing the server.
 
 ```bash
 npx tare-mcp explain --strict --json > report.json
@@ -555,9 +586,9 @@ The Action writes a GitHub job summary. The output examples assume the step has 
 
 ### Token budget badge
 
-This is the [two-tool example](#try-the-example) with a 40,000-token budget.
+This is the [two-tool example](#two-tool-example) with a 40,000-token budget.
 
-[![Two-tool example using 339 of 40,000 tokens](https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/examples/live-stdio/tare-budget.svg)](#try-the-example)
+[![Two-tool example using 339 of 40,000 tokens](https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/examples/live-stdio/tare-budget.svg)](#two-tool-example)
 
 Generate your own SVG locally with the CLI or use the Action's `badge` input above. Both accept an `.svg` path and create missing parent directories.
 
