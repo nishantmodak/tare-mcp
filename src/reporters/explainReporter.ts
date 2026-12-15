@@ -91,9 +91,7 @@ export function renderExplanation(
   }
   const ids = new Set(selected.map((tool) => tool.id));
   const passage = (s: string) =>
-    process.env.CI || process.env.GITHUB_ACTIONS
-      ? ""
-      : "  " + JSON.stringify(s.length <= 240 ? s : s.slice(0, 237) + "...");
+    process.env.CI || process.env.GITHUB_ACTIONS ? "" : "  " + JSON.stringify(s);
   const duplicates =
     report.repeatedGuidance?.filter(
       (item) =>
@@ -103,10 +101,24 @@ export function renderExplanation(
   if (duplicates.length) {
     const displayed = duplicates.slice(0, options.top ?? 5);
     lines.push("", `Repeated guidance (local ${label} estimates, review before editing)`);
+    const clipped = new Set<string>();
+    for (const server of report.servers) {
+      for (const row of server.clientContexts ?? []) {
+        for (const tool of row.tools) {
+          if (tool.descriptionVisible < tool.descriptionLength)
+            clipped.add(JSON.stringify([server.name, tool.name]));
+        }
+      }
+    }
     for (const item of displayed) {
       lines.push(
         `  ${item.server}.${item.tool}  ${format(item.before[key])} → ${format(item.after[key])} (~${item.estimatedSavings[key]} fewer tokens)`
       );
+      if (clipped.has(JSON.stringify([item.server, item.tool]))) {
+        lines.push(
+          "    A client truncates this tool description. Verify the retained passage is visible."
+        );
+      }
       for (const m of item.matches.slice(0, 3)) {
         lines.push(
           `    Retained ${m.toolPath}${passage(m.toolPassage)}`,

@@ -241,6 +241,34 @@ describe("repeated guidance", () => {
     );
     expect(r.repeatedGuidance).toEqual([]);
   });
+  it("bounds reported passages without clipping the text used for comparison or pricing", async () => {
+    const long = "a".repeat(236) + "🙂 " + shared;
+    const original = {
+      ...tool,
+      description: long,
+      inputSchema: { properties: { x: { type: "string", description: long } } }
+    };
+    const r = await measureTools([original], {
+      explain: true,
+      clientOptions: { client: "claude-code", claudeLimit: 80 }
+    });
+    const finding = r.repeatedGuidance![0];
+    expect(finding.matches[0].toolPassage).toBe("a".repeat(236) + "...");
+    expect(finding.matches[0].parameterPassage).toBe(finding.matches[0].toolPassage);
+    const edited = { ...original, inputSchema: { properties: { x: { type: "string" } } } };
+    expect(finding.after).toEqual(
+      (await measureTools([edited])).servers[0].tools[0].estimatedTokens
+    );
+    expect(renderExplanation(r, "claude", {})).toContain("Verify the retained passage is visible");
+    const different = await measureTools(
+      [{ ...original, description: long.slice(0, -1) + " extra." }],
+      {
+        explain: true
+      }
+    );
+    expect(different.repeatedGuidance).toEqual([]);
+  });
+
   it("keeps passages out of CI terminal output", async () => {
     const report = await measureTools([duplicate], { explain: true });
     vi.stubEnv("CI", "true");

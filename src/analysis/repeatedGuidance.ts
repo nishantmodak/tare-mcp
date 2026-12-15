@@ -35,6 +35,14 @@ function key(text: string) {
   return text.trim().replace(/\s+/gu, " ").replace(/\.$/u, "");
 }
 
+// A single long tool passage can match hundreds of shorter, whitespace-normalized
+// fields. Bound each excerpt before it is copied into the serialized report.
+function excerpt(value: string) {
+  if (value.length <= 240) return value;
+  const prefix = value.slice(0, 237).replace(/[\uD800-\uDBFF]$/u, "");
+  return prefix + "...";
+}
+
 function parentAt(root: unknown, path: string): Record<string, unknown> | undefined {
   let node = root;
   for (const key of path.split("/").slice(1, -1)) {
@@ -63,7 +71,7 @@ export async function repeatedGuidance(
   for (let i = 0; i < split.length; i += 2) {
     const sentence = split[i];
     const normalized = key(sentence);
-    if (normalized.length >= 24) phrases.set(normalized, sentence.trim());
+    if (normalized.length >= 24) phrases.set(normalized, excerpt(sentence.trim()));
   }
   if (!phrases.size) return;
   const matches: RepeatedGuidance["matches"] = [];
@@ -93,7 +101,7 @@ export async function repeatedGuidance(
         toolPath: "/description",
         parameterPath: path,
         toolPassage: phrase,
-        parameterPassage: text.trim()
+        parameterPassage: excerpt(text.trim())
       });
     }
     if (!changed) continue;
