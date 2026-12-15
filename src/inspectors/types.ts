@@ -35,6 +35,8 @@ export type InspectedServer = {
   command?: string;
   args?: string[];
   urlHost?: string;
+  /** Explicitly requested initialize data. null means the server sent no instructions. */
+  instructions?: string | null;
   toolDefinitions: McpToolDefinition[];
   inspectionMode: InspectionMode;
   confidence: Confidence;
@@ -42,6 +44,7 @@ export type InspectedServer = {
 };
 
 export type InspectorOptions = {
+  includeInstructions?: boolean;
   cwd?: string;
   timeoutMs: number;
   fetch?: typeof globalThis.fetch;

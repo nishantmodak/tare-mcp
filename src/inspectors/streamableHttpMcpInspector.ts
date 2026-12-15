@@ -1,7 +1,7 @@
 import { VERSION } from "../version.js";
 import { resolveHeaderEnv } from "../utils/envInterpolation.js";
 import { formatTimeout, TimeoutError, withTimeout } from "../utils/timeout.js";
-import { listAllTools } from "./mcpTools.js";
+import { readCatalog } from "./mcpTools.js";
 import { createStaticInspection } from "./staticInspector.js";
 import type { InspectorOptions, InspectedServer, NormalizedServer } from "./types.js";
 
@@ -116,10 +116,10 @@ export async function inspectStreamableHttpServer(
   };
 
   try {
-    const tools = await withTimeout(
+    const catalog = await withTimeout(
       (async () => {
         await client.connect(transport);
-        return listAllTools(client);
+        return readCatalog(client, options.includeInstructions);
       })(),
       options.timeoutMs,
       close
@@ -132,7 +132,7 @@ export async function inspectStreamableHttpServer(
       sourceConfigPath: server.sourceConfigPath,
       transport: "streamable-http",
       urlHost: url.host,
-      toolDefinitions: tools,
+      ...catalog,
       inspectionMode: "live",
       confidence: "high",
       warnings: []

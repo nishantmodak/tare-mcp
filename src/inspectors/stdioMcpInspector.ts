@@ -1,7 +1,7 @@
 import { VERSION } from "../version.js";
 import { collectSecretValues, redactText } from "../utils/redact.js";
 import { formatTimeout, TimeoutError, withTimeout } from "../utils/timeout.js";
-import { listAllTools } from "./mcpTools.js";
+import { readCatalog } from "./mcpTools.js";
 import { createStaticInspection } from "./staticInspector.js";
 import type { InspectorOptions, InspectedServer, NormalizedServer } from "./types.js";
 
@@ -95,10 +95,10 @@ export async function inspectStdioServer(
   };
 
   try {
-    const tools = await withTimeout(
+    const catalog = await withTimeout(
       (async () => {
         await client.connect(transport);
-        return listAllTools(client);
+        return readCatalog(client, options.includeInstructions);
       })(),
       options.timeoutMs,
       close
@@ -112,7 +112,7 @@ export async function inspectStdioServer(
       transport: "stdio",
       command: server.command,
       args: server.args,
-      toolDefinitions: tools,
+      ...catalog,
       inspectionMode: "live",
       confidence: "high",
       warnings: []

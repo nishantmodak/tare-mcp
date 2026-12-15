@@ -15,6 +15,7 @@ if (process.argv.includes("--delay")) {
 const server = new Server(
   { name: "fake-stdio", version: "1.0.0" },
   {
+    instructions: process.env.FAKE_MCP_INSTRUCTIONS,
     capabilities: {
       tools: {}
     }

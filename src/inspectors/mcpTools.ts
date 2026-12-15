@@ -17,6 +17,14 @@ export function normalizeSdkTool(tool: McpToolInput): McpToolDefinition {
   };
 }
 
+export async function readCatalog(client: Client, includeInstructions = false) {
+  const toolDefinitions = await listAllTools(client);
+  return {
+    toolDefinitions,
+    ...(includeInstructions ? { instructions: client.getInstructions() ?? null } : {})
+  };
+}
+
 export async function listAllTools(client: Client): Promise<McpToolDefinition[]> {
   const tools: McpToolDefinition[] = [];
   const seen = new Set<string>();
