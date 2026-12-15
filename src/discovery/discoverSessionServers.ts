@@ -1,6 +1,5 @@
 import os from "node:os";
 import { stat } from "node:fs/promises";
-import fg from "fast-glob";
 import { z } from "zod";
 import type { InspectedServer, McpToolDefinition } from "../inspectors/types.js";
 import { readUtf8 } from "../utils/fs.js";
@@ -67,6 +66,7 @@ async function getMtime(filePath: string): Promise<number> {
 export async function discoverSessionServers(
   home = os.homedir()
 ): Promise<{ servers: InspectedServer[]; sourceFile: string | null }> {
+  const { default: fg } = await import("fast-glob");
   const sessionFiles = await fg(SESSION_GLOB_PATTERNS, {
     cwd: home,
     absolute: true,

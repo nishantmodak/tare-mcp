@@ -1,5 +1,7 @@
 import type { Confidence, InspectionMode, ReportTransportKind } from "../inspectors/types.js";
 
+export class DiffInputError extends Error {}
+
 export type DiffTokenizer = "claude" | "openai";
 
 export type DiffTokenTotals = {

@@ -20,7 +20,7 @@ import { parseConfigFile } from "./discovery/parseConfig.js";
 import { buildDiffRecommendations, diffReports } from "./diff/diffReports.js";
 import { loadReport, ReportLoadError } from "./diff/loadReport.js";
 import { evaluateDiffThresholds, hasThresholdFailure } from "./diff/thresholds.js";
-import type { DiffTokenizer } from "./diff/diffTypes.js";
+import { DiffInputError, type DiffTokenizer } from "./diff/diffTypes.js";
 import type { NormalizedServer, InspectedServer } from "./inspectors/types.js";
 import { createStaticInspection } from "./inspectors/staticInspector.js";
 import { inspectStdioServer } from "./inspectors/stdioMcpInspector.js";
@@ -344,10 +344,6 @@ async function runDiff(
       tokenizer
     });
 
-    const totals = report.summary.estimatedTokens;
-    const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
-    if (options.maxTokenIncreasePercent !== undefined && !totals.base[key] && totals.delta[key] > 0)
-      throw new UsageError("Percentage growth requires a positive baseline.");
     report.thresholds = evaluateDiffThresholds(report, {
       maxTokenIncreasePercent: options.maxTokenIncreasePercent,
       maxTokenIncrease: options.maxTokenIncrease,
@@ -369,6 +365,10 @@ async function runDiff(
 
     return hasThresholdFailure(report) ? 1 : 0;
   } catch (error) {
+    if (error instanceof DiffInputError) {
+      process.stderr.write(`FAILED: invalid tare-mcp report.\n\n${error.message}\n`);
+      return 2;
+    }
     if (isExpectedDiffError(error)) {
       process.stderr.write(`${formatDiffError(error)}\n`);
       return 2;
@@ -475,6 +475,10 @@ export function createProgram(): Command {
     .option("--base-directory <dir>", "Inspect the same paths under a second checkout.")
     .option("--snapshot <file>", "Save a private JSON snapshot to a new file.")
     .option("--markdown", "Write the Markdown summary (default).")
+    .addHelpText(
+      "after",
+      "\nUse --json for all changes, --badge <file.svg> for budgets, and --tokenizer <name> to override the policy.\nLive checks also accept --timeout <ms> and --claude-tokenizer <mode>."
+    )
     .action(async (flags) => {
       const options = CliOptionsSchema.parse(normalizeRawOptions(program.opts()));
       if (options.budget !== undefined)

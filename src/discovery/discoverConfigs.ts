@@ -1,7 +1,6 @@
 import os from "node:os";
 import path from "node:path";
 import { realpath, stat } from "node:fs/promises";
-import fg from "fast-glob";
 import { expandHome } from "../utils/fs.js";
 
 const LOCAL_CONFIG_PATTERNS = [".mcp.json", "mcp.json", ".cursor/mcp.json", ".vscode/mcp.json"];
@@ -36,6 +35,7 @@ export type DiscoverConfigResult = {
 };
 
 async function localConfigs(cwd: string): Promise<string[]> {
+  const { default: fg } = await import("fast-glob");
   const paths = await fg(LOCAL_CONFIG_PATTERNS, {
     cwd,
     absolute: true,
@@ -80,6 +80,7 @@ export async function discoverConfigs(
     }
   }
 
+  const { default: fg } = await import("fast-glob");
   const homeGlobMatches = await fg(HOME_GLOB_PATTERNS, {
     cwd: home,
     absolute: true,

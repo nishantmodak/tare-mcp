@@ -223,6 +223,24 @@ it("renders an explained Markdown diff without publishing tool descriptions", as
   }
 });
 
+it("rejects percentage growth from zero as invalid diff input", async () => {
+  const dir = await tempDir();
+  try {
+    const empty = baseReport();
+    empty.summary.estimatedTokens.claude = 0;
+    await writeFile(path.join(dir.path, "a.json"), JSON.stringify(empty));
+    await writeFile(path.join(dir.path, "b.json"), JSON.stringify(headReport()));
+    const result = await runCli(
+      ["diff", "a.json", "b.json", "--max-token-increase-percent", "5"],
+      dir.path
+    );
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("positive baseline");
+  } finally {
+    await dir.cleanup();
+  }
+});
+
 function runCli(args: string[], cwd?: string): Promise<CliResult> {
   const cliPath = path.join(import.meta.dirname, "..", "cli.ts");
   const repoRoot = path.join(import.meta.dirname, "..", "..");

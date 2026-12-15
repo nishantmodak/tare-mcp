@@ -1,3 +1,4 @@
+import { DiffInputError } from "./diffTypes.js";
 import type { DiffThresholdOptions, TareDiffReport, ThresholdResult } from "./diffTypes.js";
 
 export function evaluateDiffThresholds(
@@ -21,7 +22,7 @@ export function evaluateDiffThresholds(
     const before = report.summary.estimatedTokens.base[key];
     const delta = report.summary.estimatedTokens.delta[key];
     if (before === 0 && delta > 0)
-      throw new Error("Percentage growth requires a positive baseline.");
+      throw new DiffInputError("Percentage growth requires a positive baseline.");
     addThreshold(results, {
       flag: "--max-token-increase-percent",
       tokenizer: options.tokenizer,

@@ -1,3 +1,4 @@
+import { DiffInputError } from "./diffTypes.js";
 import type { TareReport } from "../analysis/types.js";
 import type { CostChange, DiffTokenizer } from "./diffTypes.js";
 
@@ -22,12 +23,12 @@ function sections(tool: Tool, key: Key, leaves: boolean) {
   for (const { path, estimatedTokens } of rows) {
     const value = estimatedTokens[key];
     if (!Number.isSafeInteger(value) || value < 0 || costs.has(path) || !path.startsWith("/"))
-      throw new Error("Invalid field attribution.");
+      throw new DiffInputError("Invalid field attribution.");
     costs.set(path, value);
     sum += value;
   }
   if (sum !== tool.estimatedTokens[key])
-    throw new Error("Field costs do not match the tool estimate.");
+    throw new DiffInputError("Field costs do not match the tool estimate.");
   return costs;
 }
 
