@@ -2,305 +2,76 @@
 
 [![Build](https://github.com/nishantmodak/tare-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/nishantmodak/tare-mcp/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/tare-mcp?label=npm)](https://www.npmjs.com/package/tare-mcp)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nishantmodak/tare-mcp/blob/main/LICENSE)
 
-Measure how many tokens your MCP tool definitions consume and catch unexpected increases in pull requests.
+`tare-mcp` estimates how many tokens your MCP tools use before the first tool call. When that number goes up in a PR, Tare can [point to the field that changed](#what-changed-in-this-pr).
 
-[GitHub Action](#github-action) · [CLI quickstart](#cli-quickstart) · [Node.js API](#using-tare-mcp-in-your-agent) · [Budget badge](#token-budget-badge)
+## CLI quickstart
 
-**For GitHub Actions**, add this step after checking out a trusted project, setting up Node.js 24, and installing your MCP servers. The [complete workflow](#github-action) uses read-only repository permissions.
-
-```yaml
-- uses: nishantmodak/tare-mcp@v0.8.0
-  with:
-    budget: 40000
-```
-
-To see which schema field grew in a PR, [set profile budgets and publish one updating comment](#profile-budgets-and-pr-comments). For a quick comparison across modes, [compare profiles in GitHub Actions](#compare-profiles-in-github-actions).
-
-**For Node.js**, install the library and pass it the tools your client already loaded.
+With Node.js 22.12 or later, run this in a project whose `.mcp.json` you trust. If you don't have one, [try Microsoft Learn](#try-microsoft-learn).
 
 ```bash
-npm install tare-mcp
+npx tare-mcp explain --strict
 ```
 
-```ts
-import { measureTools } from "tare-mcp";
+Tare lists the tools and shows what each one costs. `--strict` checks only this project and fails if inspection is incomplete. The config can start server processes, so use `npx tare-mcp --no-exec` first in an unfamiliar project.
 
-const tools = await mcpClient.listTools();
-const report = await measureTools(tools, { budget: 40_000 });
+## Contents
 
-console.log(
-  `MCP tool surface: ${report.summary.tools} tools, ~${report.summary.estimatedTokens.claude} Claude tokens`
-);
+| Section | Jump to |
+| --- | --- |
+| [Try Microsoft Learn](#try-microsoft-learn) | [Local example](#two-tool-example) · [What changed in this PR?](#what-changed-in-this-pr) |
+| [CLI reference](#cli-reference) | [Config discovery](#config-discovery) · [Hosted servers](#hosted-mcp-servers) · [Strict checks](#strict-checks) |
+| [Explain tool costs](#explain-tool-costs) | [JSON reports](#json-usage) · [Diff two reports](#pr-regression-checks) · [Field attribution](#field-attribution) |
+| [Compare profiles](#compare-profiles) | [Saved catalogs](#compare-saved-catalogs-offline) · [Live comparison](#try-all-four-profiles-live) |
+| [Profile budgets](#profile-budgets-and-pr-comments) | [Snapshots](#try-the-four-profile-example) · [Growth limits](#set-limits-in-tareconfigjson) · [Compare two checkouts](#compare-two-checkouts) |
+| [GitHub Action](#github-action) | [PR comments](#publish-one-comment-per-pull-request) · [Inputs](#action-inputs) · [Outputs](#action-outputs) · [Badges](#token-budget-badge) · [Troubleshooting](#troubleshooting) |
+| [Node.js API](#using-tare-mcp-in-your-agent) | [MCP clients](#measure-an-existing-mcp-connection) · [Compare catalogs](#compare-in-memory-catalogs) · [Diff reports](#compare-saved-inspections) |
+| [Claude Code hook](#claude-code-hook) | [OTLP settings](#environment-variables) |
+| [Accuracy](#accuracy) | [Privacy](#privacy) · [Upgrading](#upgrading) · [Performance](#measure-performance) · [Roadmap](#roadmap) |
 
-if (report.metadata.budgetExceeded) {
-  throw new Error("MCP tool surface exceeds budget");
+## Try Microsoft Learn
+
+The [Microsoft Learn MCP server](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference) is public. You don't need an API key. Paste this into Bash or Zsh to try it in a temporary directory without touching your project's config.
+
+```bash
+(
+  cd "$(mktemp -d)" || exit 1
+  cat > .mcp.json <<'JSON'
+{
+  "mcpServers": {
+    "learn": {
+      "type": "http",
+      "url": "https://learn.microsoft.com/api/mcp"
+    }
+  }
 }
+JSON
+  npx --yes tare-mcp@0.8.0 explain --strict --timeout 15000
+)
 ```
 
-MCP made tools easy to connect. It did not make them cheap to carry.
+When we ran this, Tare estimated **1,530 Claude tokens** before the first search. The three tool definitions accounted for 1,499 tokens and the server metadata added 31.
 
-`tare-mcp` shows, from inside your agent or from the CLI:
+| Tool | Estimated tokens |
+| --- | ---: |
+| `microsoft_code_sample_search` | 613 |
+| `microsoft_docs_search` | 507 |
+| `microsoft_docs_fetch` | 379 |
 
-- how many tools your agent sees
-- how much context those tools consume, estimated for Claude and OpenAI cl100k
-- which servers dominate the budget
-- which tools overlap and compete for model attention
-- whether your setup exceeds a context budget
+For `microsoft_docs_fetch`, the description alone took 229 of the 379 tokens. Microsoft can change the tools, so your numbers may differ.
 
-Use the CLI when you want to inspect config-discovered MCP servers locally:
+## Two-tool example
+
+The [example server](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/live-stdio) has two tools and needs no credentials. Start in an empty directory.
 
 ```bash
-npx tare-mcp
-```
-
-Choose the mode that matches where your MCP tools exist:
-
-| Use case                                  | Use                                    |
-| ----------------------------------------- | -------------------------------------- |
-| Running agent already has tools in memory | `measureTools()`                       |
-| Local MCP config audit                    | `npx tare-mcp`                         |
-| PR regression checks                      | `tare-mcp --json` plus `tare-mcp diff` |
-| Hosted MCP endpoint smoke test            | `npx tare-mcp --timeout 10000`         |
-| Claude Code session telemetry             | `tare-mcp hook` (Claude Code hook)     |
-
-Think of it as `du -sh node_modules`, but for agent tool context.
-
-## Table of Contents
-
-- [Why This Matters](#why-this-matters)
-- [Why Token Count Is Not the Whole Problem](#why-token-count-is-not-the-whole-problem)
-- [Using tare-mcp in your agent](#using-tare-mcp-in-your-agent)
-- [CLI Quickstart](#cli-quickstart)
-- [Explain tool costs](#explain-tool-costs)
-- [Compare profiles](#compare-profiles)
-- [Profile budgets and PR comments](#profile-budgets-and-pr-comments)
-- [Hosted MCP Quickstart](#hosted-mcp-quickstart)
-- [Scenario Examples](#scenario-examples)
-- [Example Output](#example-output)
-- [Supported Transports](#supported-transports)
-- [Static vs Live Inspection](#static-vs-live-inspection)
-- [Accuracy](#accuracy)
-- [Security Model](#security-model)
-- [Config Discovery](#config-discovery)
-- [JSON Usage](#json-usage)
-- [PR Regression Checks](#pr-regression-checks)
-- [CI Usage](#ci-usage)
-  - [GitHub Action](#github-action)
-  - [Token budget badge](#token-budget-badge)
-- [Claude Code Hook](#claude-code-hook)
-- [Publishing to npm](#publishing-to-npm)
-- [CLI](#cli)
-- [Roadmap](#roadmap)
-- [License](#license)
-
-## Why this matters
-
-Every MCP tool is context the model has to carry before it can act. Large tool lists and verbose schemas reduce the room left for the actual task, and they can make routing decisions noisier.
-
-`tare-mcp` makes that weight visible locally, before a coding agent or assistant spends any of its working context on it.
-
-## Why token count is not the whole problem
-
-A bloated MCP setup hurts in two ways.
-
-First, it consumes context.
-
-Second, it creates ambiguity.
-
-If three servers all expose tools that look like "search", the model has to choose between them before it can do useful work.
-
-`tare-mcp` shows both:
-
-- what your tools weigh
-- where your tools overlap
-
-## Using tare-mcp in your agent
-
-Production agents often do not have a stable `.mcp.json` file to inspect. They connect to MCP servers, call `tools/list`, and pass those tool definitions to the model on each request.
-
-Use `measureTools()` when you already have the tool definitions in memory:
-
-```ts
-import { measureTools } from "tare-mcp";
-
-const tools = await mcpClient.listTools();
-const report = await measureTools(tools);
-
-console.log(
-  `MCP tool surface: ${report.summary.tools} tools, ~${report.summary.estimatedTokens.claude} Claude tokens`
-);
-```
-
-`measureTools()` returns the same `TareReport` shape as CLI JSON output, so reports can be logged, stored, or compared later with `tare-mcp diff`.
-
-`measureTools()` accepts both MCP-style `inputSchema` and Claude-style `input_schema` fields. It counts MCP `_meta` in the metadata estimate. If both `metadata` and `_meta` are present, `metadata` takes precedence.
-
-```ts
-const claudeTools = mcpClient.getClaudeTools();
-
-const report = await measureTools(
-  claudeTools.map((tool) => ({
-    server: tool.server ?? "agent",
-    name: tool.name,
-    description: tool.description,
-    input_schema: tool.input_schema
-  }))
-);
-```
-
-For multiple MCP servers, add `server` per tool so overlap warnings and per-server totals remain useful:
-
-```ts
-import { measureTools } from "tare-mcp";
-
-const last9Tools = await last9Client.listTools();
-const githubTools = await githubClient.listTools();
-
-const report = await measureTools([
-  ...last9Tools.map((tool) => ({ ...tool, server: "last9" })),
-  ...githubTools.map((tool) => ({ ...tool, server: "github" }))
-]);
-```
-
-For unattributed tools, pass a fallback server name:
-
-```ts
-const report = await measureTools(tools, {
-  serverName: "agent"
-});
-```
-
-Budget checks are metadata, not exceptions. That keeps the library easy to use in request paths, logs, and CI:
-
-```ts
-const report = await measureTools(tools, { budget: 40_000 });
-
-if (report.metadata.budgetExceeded) {
-  throw new Error(
-    `MCP tool surface exceeds budget: ~${report.summary.estimatedTokens.claude} Claude tokens`
-  );
-}
-```
-
-Structured logging example:
-
-```ts
-logger.info("mcp.tool_surface", {
-  tools: report.summary.tools,
-  servers: report.summary.servers,
-  tokens_claude: report.summary.estimatedTokens.claude,
-  tokens_openai_cl100k: report.summary.estimatedTokens.openaiCl100k,
-  overlap_clusters: report.overlapClusters.length,
-  budget_exceeded: report.metadata.budgetExceeded ?? false
-});
-```
-
-Integration reference: [Last9](https://last9.io/) uses `tare-mcp` under its MCP client to log `mcp.tool_surface` at agent startup.
-
-The programmatic API is local-first. It does not read config files, spawn MCP servers, or call cloud tokenization APIs by default. API-backed Claude token counting is opt-in:
-
-```ts
-const report = await measureTools(tools, {
-  claudeTokenizerMode: "api",
-  anthropicApiKey: process.env.ANTHROPIC_API_KEY
-});
-```
-
-## CLI Quickstart
-
-Run it without installing:
-
-```bash
-npx tare-mcp
-```
-
-On the first run you should see something like:
-
-```txt
-tare-mcp — MCP context weight
-
-Config files found: 1
-Servers analyzed: 2
-Inspection mode: live default
-Tools exposed: 47
-
-Estimated context weight:
-- Claude estimate:        ~18,400 tokens
-- OpenAI cl100k estimate: ~17,800 tokens
-
-Context window usage:
-- 200k window:  9%
-- 128k window: 14%
-- 64k window:  29%
-```
-
-If the output is empty or shows "Config files found: 0", see [Config discovery](#config-discovery).
-
-Install it in a project:
-
-```bash
-npm install --save-dev tare-mcp
-npx tare-mcp
-```
-
-Install it globally:
-
-```bash
-npm install --global tare-mcp
-tare-mcp
-```
-
-Static-only mode parses config without starting servers or calling hosted endpoints:
-
-```bash
-npx tare-mcp --no-exec
-```
-
-Set a budget:
-
-```bash
-npx tare-mcp --budget 40000
-npx tare-mcp --budget 40000 --tokenizer openai
-```
-
-Emit JSON for CI or other tools:
-
-```bash
-npx tare-mcp --json
-```
-
-For local development from this repository:
-
-```bash
-pnpm install
-pnpm build
-pnpm dev
-```
-
-## Explain tool costs
-
-When a tool pushes a project over budget, `tare-mcp explain` shows which parts of the definition take up space. It inspects the same servers as the normal command and ranks the five largest tools by estimated Claude tokens.
-
-```bash
-tare-mcp explain
-tare-mcp explain --top 10 --tokenizer openai
-tare-mcp explain --strict --json > report.json
-```
-
-To try the bundled example, run these commands from the repository root.
-
-```bash
-pnpm install --frozen-lockfile
-pnpm build
-cd examples/live-stdio
+npm install --no-save --ignore-scripts tare-mcp@0.8.0
+cd node_modules/tare-mcp/examples/live-stdio
 node ../../dist/cli.js explain --strict tare-live-example.summarize_text
 ```
 
 ```text
-tare-mcp explain — Claude token estimates
-
 ~339 total = 296 in tool definitions + 43 in server metadata
 Showing 1 of 2 tools.
 
@@ -309,31 +80,188 @@ tare-live-example.summarize_text  ~182 tokens
   Name and wrapper        40   22%
   Description             24   13%
   Annotations             24   13%
-  Largest schema sections (included above)
-        38  /inputSchema/properties/maxSentences
-        32  /inputSchema/properties/text
-        15  /inputSchema/required
-
-Where to trim first (current costs, savings depend on the edit)
-  tare-live-example.summarize_text /inputSchema/properties/maxSentences  ~38 tokens
-    Check this field for repeated constraints or verbose descriptions.
-
-Field estimates use local token weights scaled to each tool total.
 ```
 
-The input schema accounts for 94 of this tool's 182 tokens. The 38 tokens attributed to `maxSentences` are part of those 94. Inspect that property first, then measure again after editing. Removing a field can change how adjacent text tokenizes, so its estimate is only a guide to potential savings.
+Just over half the cost of `summarize_text` comes from its input schema.
 
-- Use a fully qualified `server.tool` name or `--top N` to narrow the display. If dots in the names make a selector ambiguous, use `explain --json` to see the server and tool names separately. Inspection, budgets and badges still cover the entire project with `--strict`.
-- Use `--json` without display filters to get all tools in the usual [diff-compatible report](#pr-regression-checks). Each tool gains `breakdown.fields` and up to three `breakdown.schemaContributors` with JSON Pointer paths. Paths can reveal property names. The breakdown omits raw schema values.
-- Use `await measureTools(tools, { explain: true })` for the same breakdown in an agent. Normal reports omit it.
+## What changed in this PR?
 
-**Where to trim first** ranks up to one suggestion per displayed tool by the current cost of its largest actionable section. It checks the description, metadata and top three schema sections, skipping sections below 32 estimated tokens. Look for long examples, repeated constraints and large enums. Keep validation and access controls intact, then rerun your tests and compare the reports.
+One extra sentence in the description of `maxSentences` took the example from **339 to 356 estimated Claude tokens**.
 
-JSON includes the complete ranked list in `optimizations` with server, tool, path, both estimates and a suggested edit. The CLI records the ranking tokenizer in `metadata.optimizationTokenizer`. The Node API defaults to Claude. Use `rankOptimizations(report, "openai")` to rerank the sections retained in an explained report by cl100k. The CLI selects the top three sections using the requested tokenizer.
+> If the input has fewer sentences than this limit, return the whole input.
 
-**How estimates work.** Local cl100k counts weight the description, input and output schemas, annotations, metadata, and the tool name and wrapper. Tare scales those shares to each tool's existing Claude and cl100k estimates. The fields sum to the original totals, and percentages round independently. Even with API-backed Claude counting, field attribution stays local and adds no API requests. Static inspection cannot explain missing definitions.
+| Tool | Field | Before | After | Change |
+| --- | --- | ---: | ---: | ---: |
+| `summarize_text` | `/inputSchema/properties/maxSentences/description` | 24 | 44 | +20 |
+| `summarize_text` | `allocation` | 158 | 155 | −3 |
+
+Why +17 when the description grew by 20? Tare counts the whole tool first, then divides the estimate among its fields. The other fields didn't change, but their combined share fell by three tokens. That's the `allocation` row.
+
+To reproduce this, save a report in the example directory.
+
+```bash
+npx tare-mcp explain --strict --json > before.json
+```
+
+In `server.mjs`, append the sentence above to `maxSentences.description`, with a space before it. Save the file and compare.
+
+```bash
+npx tare-mcp explain --strict --json > after.json
+npx tare-mcp diff --strict --explain --markdown before.json after.json
+```
+
+`diff` reads the two reports offline. Keep them private. They can contain command arguments, local paths and tool descriptions.
+
+## CLI reference
+
+Tare requests `tools/list` over stdio or Streamable HTTP. It never invokes the tools. Run `npx tare-mcp` for a one-off inspection, `npm install --save-dev tare-mcp` for a project, or `npm install --global tare-mcp` to put the command on your PATH.
+
+| Command | What it reads |
+| --- | --- |
+| `tare-mcp` | Discovered project and personal configs, plus cached Claude connectors |
+| `tare-mcp explain` | The same inputs, with a per-tool breakdown |
+| `tare-mcp diff before.json after.json` | Two saved reports, offline |
+| `tare-mcp compare` | Named reports or complete `tools/list` results. Add `--live` for MCP configs |
+| `tare-mcp check` | `tare.config.json` and the reports it names. Add `--live` for MCP configs |
+| `tare-mcp hook` | Claude Code hook input and discovered servers, with OTLP export enabled |
+
+Run `npx tare-mcp --help` for shared flags or `npx tare-mcp diff --help` for command-specific options.
+
+### Config discovery
+
+For an inventory without starting servers, run `npx tare-mcp --no-exec`. A config file usually contains only launch instructions. If Tare can't read a tool definition, it marks the server as insufficient. A small static estimate can be misleading.
+
+Plain inspection and `explain` look for `mcpServers`, `servers` or `mcp.servers` in these locations. `--strict` limits discovery to the first four files.
+
+```txt
+./.mcp.json
+./mcp.json
+./.cursor/mcp.json
+./.vscode/mcp.json
+~/.claude.json
+~/.claude/mcp.json
+~/.claude/settings.json
+~/.claude/settings.local.json
+~/Library/Application Support/Claude/claude_desktop_config.json
+~/.config/Claude/claude_desktop_config.json
+~/.config/claude/claude_desktop_config.json
+~/.config/tare/mcp.json
+~/.claude/plugins/marketplaces/*/.codex-plugin/mcp.json
+~/.cursor/extensions/*/mcp.json
+```
+
+On macOS, ordinary discovery also reads cached connector definitions under `~/Library/Application Support/Claude/claude-code-sessions/`. A configured server with the same name takes precedence. Strict mode ignores session data. `compare` and `check` only read the files you specify.
+
+### Hosted MCP servers
+
+Tare supports stdio and Streamable HTTP. Legacy SSE endpoints fall back to an incomplete inspection. For a public endpoint, see [Microsoft Learn](#try-microsoft-learn). If the server requires a bearer token, put the endpoint and header template in `.mcp.json`.
+
+```json
+{
+  "mcpServers": {
+    "last9": {
+      "type": "http",
+      "url": "https://mcp.last9.io/mcp",
+      "headers": { "Authorization": "Bearer ${LAST9_MCP_TOKEN}" }
+    }
+  }
+}
+```
+
+Supply `LAST9_MCP_TOKEN` through your environment and run `npx tare-mcp --strict --timeout 10000`. The timeout is in milliseconds per server and defaults to 5,000. A missing environment variable stops the request. If the endpoint returns 401, check the token and header format.
+
+To try HTTP locally, run `pnpm install --frozen-lockfile` and `pnpm build` at the repository root. In [examples/live-streamable-http](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/live-streamable-http), start `node server.mjs`. From the same directory in a second terminal, run `node ../../dist/cli.js --strict`. See also the [stdio config](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/examples/stdio.mcp.json) and [hosted config](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/examples/streamable-http.mcp.json).
+
+### Explain tool costs
+
+```bash
+npx tare-mcp explain --strict --top 10
+npx tare-mcp explain --strict --tokenizer openai
+npx tare-mcp explain --strict --json > report.json
+```
+
+Use a qualified `server.tool` name instead of `--top` to display a single tool. Both filters affect display only. Budgets and badges still cover the entire inspection. With `--json`, omit both filters to get all the tools.
+
+The report includes per-server and per-tool estimates, warnings, overlap clusters and recommendations. Explained reports add `breakdown.fields`, up to three `breakdown.schemaContributors` per tool and the full list of `breakdown.sections` used in diffs. The three largest sections are already included in the field totals.
+
+Tare suggests at most one edit per tool. It considers descriptions, metadata and the three largest schema sections, skipping candidates under 32 estimated tokens. The number next to a suggestion is the section's **current cost**. To measure savings, make the edit and run a diff. Test that the tool still behaves as intended.
+
+### JSON usage
+
+To extract the totals from the [two-tool example](#two-tool-example) with `jq`, run this before editing the server.
+
+```bash
+npx tare-mcp explain --strict --json > report.json
+jq '.summary | {tools, estimatedTokens}' report.json
+```
+
+```json
+{
+  "tools": 2,
+  "estimatedTokens": {
+    "claude": 339,
+    "openaiCl100k": 307
+  }
+}
+```
+
+Keep the full report for `diff`. In CI, check the command's exit status before using the totals. An inspection can write JSON and still exit with code 1 if it exceeds the budget or fails a strict check.
+
+### PR regression checks
+
+On the base revision, collect a complete report. Keep the baseline outside the checkout if switching branches would replace it.
+
+```bash
+npx tare-mcp explain --strict --json > before.json
+```
+
+On the revision under review, collect another report with the same counting settings.
+
+```bash
+npx tare-mcp explain --strict --json > after.json
+npx tare-mcp diff --strict --explain --markdown before.json after.json \
+  --max-token-increase 500 --max-token-increase-percent 5
+```
+
+Either limit can fail the check. Growth of exactly 500 tokens on a baseline of 10,000 passes both. The same increase on 8,000 fails the percentage limit. Growth from zero to a positive total has no defined percentage.
+
+- Use `--max-tool-increase` and `--max-server-increase` for net growth. `--max-overlap-increase` limits newly added overlap clusters.
+- `--tokenizer openai` selects cl100k for the comparison. `--json` preserves full paths and the complete change list. Use `--base` and `--head` instead of positional arguments if you prefer.
+- `diff` exits with 0 on success, 1 on a threshold failure and 2 for invalid reports or diff arguments. Omit `--strict` for reports from `measureTools()`.
+- `diff` takes two inspection reports. A [multi-profile snapshot](#try-the-four-profile-example) belongs to `check --baseline`.
+
+#### Field attribution
+
+A path such as `/inputSchema/properties/query/description` is a JSON Pointer into the tool definition. MCP doesn't supply source line numbers.
+
+Tare uses local token weights to allocate each whole-tool estimate across fields. If a field’s weight stays the same but its allocated share moves, Tare groups that movement into an `allocation` row after the changed fields. This keeps the totals consistent without pointing at untouched fields. Equal-weight text edits can be invisible to a token diff.
+
+Deep schemas stop splitting at depth 32. Enum values, defaults and examples stay grouped. New and removed tools appear as whole tools. Server overhead has its own `/serverMetadata` row. Use `--json` to preserve full paths and unsanitized identifiers in `changes[]`.
+
+#### Reading older reports
+
+Version 0.8 adds `schemaVersion: 1` and requires counting provenance on versioned inspection reports. The reported method reflects the counter used. A disabled or unavailable Claude API produces a local estimate. A run that combines API counts with local estimates is marked `mixed`. Strict checks reject fallback warnings. Live configured checks also record the Git revision when available. Strict diffs reject known incompatible counting methods. Older reports remain readable. Without detailed `breakdown.sections` on both sides, Tare falls back to common top-level fields or whole tools and warns about partial attribution.
+
+### Strict checks
+
+```bash
+npx tare-mcp --strict --budget 40000 --json > report.json
+```
+
+`--strict` checks only the project files `.mcp.json`, `mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` in the working directory. It ignores home-directory configs and cached Claude sessions. A project config that resolves outside this directory through a symlink fails the check. Tare checks all discovered configs for parsing warnings and duplicate enabled names before running any commands. Explicit `compare --live` paths are handled separately, one trusted config per profile.
+
+The check exits with code 1 if any of these conditions apply.
+
+- No project config, no enabled servers, or zero tools across all servers
+- A server falls back to static inspection, or the report contains warnings
+- The report has duplicate server or tool identifiers, invalid live inspection data or inconsistent token totals
+- The selected token estimate exceeds the budget
+
+The JSON report includes `metadata.strictFailures` and, when a budget is set, `metadata.budgetExceeded`. Without `--strict`, incomplete inspections remain advisory.
 
 ## Compare profiles
+
+Use `compare` to compare standard and Code Mode on the same revision. Use `check` to see how much each profile grew in a PR and whether it still fits its budget.
 
 A server can expose each tool directly (standard) or offer discovery and execution wrappers (code mode). Either can have full or read-only access. Measure the catalogs your server actually offers. Tare never derives permissions from tool names, adds flags to your server, or executes a tool to test access.
 
@@ -357,7 +285,7 @@ By default, comparison reads only the specified files. It never starts a server 
 
 ### Try all four profiles live
 
-From a built checkout, run this example without credentials. The [sample server](examples/profiles/server.mjs) implements catalog listing only. Its flags are specific to this example.
+From the repository root, run `pnpm install --frozen-lockfile` and `pnpm build` first. No credentials are needed. The [sample server](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/examples/profiles/server.mjs) implements catalog listing only. Its flags are specific to this example.
 
 ```bash
 cd examples/profiles
@@ -378,37 +306,43 @@ Both code modes list two tools. The read-only version costs seven more tokens he
 
 **Use `--live` only with trusted MCP configs.** It runs commands or contacts endpoints in the files you name, skipping ambient configs and cached sessions. Use your server's own arguments, environment or endpoints to select each profile. Run from the directory where relative commands resolve. Set `--timeout <ms>` per server if needed.
 
-### Use comparison in CI or Node.js
+### Reading the comparison
 
-- The [GitHub Action](#compare-profiles-in-github-actions) supports profile comparison from v0.7.1. It applies strict checks to every profile.
 - Use `--strict` for live configs or saved live reports. Raw snapshots and programmatic reports cannot pass this check.
 - Use `--budget 40000` to check every supplied profile, including standard. Equality passes. Select `--tokenizer openai` for cl100k or omit it for Claude.
 - Use `--json` for a comparison with `passed` and `profiles[]`. Each row includes the profile, tool count, tokens, signed delta and percentage relative to standard, budget result and any failure reason. Negative values mean a reduction. Keep the original reports for `tare-mcp diff`.
-- Warnings, empty catalogs, partial inspections and inconsistent reports fail comparison. Every server must return at least one tool. A config with parsing warnings is skipped in live comparison to avoid launching a different profile. An incomplete row has null tokens and deltas. An incomplete baseline suppresses every delta. Failed comparisons and invalid inputs exit nonzero.
 
-```js
-import { compareProfiles, measureTools } from "tare-mcp";
+Every server must return tools. Warnings, duplicate tools, partial inspections and inconsistent reports fail the comparison. An incomplete row has no token total. When the standard measurement is incomplete, Tare suppresses deltas from standard. A budget failure still shows the measurement.
 
-const standard = await measureTools(standardTools);
-const readOnly = await measureTools(readOnlyTools);
-const result = compareProfiles({ standard, readOnly }, { budget: 40_000 });
-console.table(result.profiles);
-if (!result.passed) process.exitCode = 1;
-```
-
-### Upgrading from 0.6.0
-
-Existing CLI commands, budgets and Action outputs still work. Upgrade the npm package and pin the Action to the new revision to use the new features.
-
-- **Check existing baselines.** Complete 0.6.0 reports work with `diff`. Recompute your baseline if tools contain literal tokenizer markers such as `<|endoftext|>` or your Node integration passes `_meta` without `metadata`. Both can change the count.
-- **Review configs.** Tare skips malformed definitions instead of dropping arguments, environment values or headers. Strict checks also reject duplicate server names, duplicate tools within a server and inconsistent totals.
-- **Opt in to explanations.** Run a fresh inspection with `explain` to generate field breakdowns and ranked suggestions. Older reports omit the underlying schemas.
+Use the [GitHub Action](#compare-profiles-in-github-actions) to run this comparison in CI or [`compareProfiles`](#compare-in-memory-catalogs) in Node.js.
 
 ## Profile budgets and PR comments
 
-Use `tare-mcp check` when a PR should answer two questions. How much room does each profile have left? Which tool or schema field accounts for the change?
+A 40,000-token cap won't catch a read-only Code Mode catalog growing from 2,300 to 8,000 tokens. Give that profile its own limit in `tare.config.json`.
 
-![Four profile budgets for the bundled example](https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/examples/profiles/profiles.svg)
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/tare.schema.json",
+  "profiles": {
+    "standard": { "config": ".mcp.json", "budget": 40000 },
+    "codeModeReadOnly": { "config": "read-only-code.json", "budget": 3000 }
+  }
+}
+```
+
+Configure the same server in both files. Use your server's read-only Code Mode settings in `read-only-code.json`. Tare measures the tools it sees and can't verify their permissions.
+
+```bash
+npx tare-mcp check --live
+```
+
+Use `--live` only if you trust both configs. Without it, `check` expects saved live inspection reports.
+
+The [four-profile example](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/profiles) generates this badge.
+
+![Example budgets for standard, read-only and both Code Mode profiles](https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/examples/profiles/profiles.svg)
+
+To post the diff as a PR comment, use [the two-job workflow](#publish-one-comment-per-pull-request). The read-only job measures both revisions. The second job updates a single comment without checking out the project. If the counts stay the same and all checks pass, there's no new comment. Lowering a budget below an existing count still triggers a comment.
 
 ### Try the four-profile example
 
@@ -421,7 +355,7 @@ node ../../dist/cli.js check --live --explain --snapshot before.json
 node ../../dist/cli.js check --live --explain --baseline before.json --badge profiles.svg
 ```
 
-The first command records a baseline. The second highlights up to five changes per profile, with field changes ahead of allocation adjustments. Use `--json` for all changes. A snapshot contains full reports, which can include descriptions, command arguments and local paths. Use a new private `.json` file each time and keep it out of source control.
+The first command records a baseline. The second highlights up to five changes per profile. See [field attribution](#field-attribution) for the meaning of `allocation`. Add `--json` to see all changes. A snapshot contains full reports, which can include descriptions, command arguments and local paths. Use a new private `.json` file each time and keep it out of source control.
 
 ### Set limits in tare.config.json
 
@@ -452,9 +386,88 @@ Start with the [example policy](https://github.com/nishantmodak/tare-mcp/blob/v0
 - A budget applies to the current total. A growth limit needs `--baseline before.json` or `--base-directory ../base-checkout`. For initial capture, `--snapshot` alone checks absolute budgets and warns that it skipped growth limits. Snapshots must have the same profile set. Use a separate directory for the base checkout. Tare applies the current policy to both checkouts and parses all profile files before running any server. Each stdio command runs from its own checkout. An absolute executable path or a shared hosted endpoint may still point both revisions at the same server.
 - `revisionDelta` compares a profile to its own baseline. `delta` compares it to standard on the current revision. `headroom` is the budget minus the current total. Incomplete measurements and known counting-method mismatches fail the check. Negative headroom means over budget. The SVG shows absolute budgets and requires one for each profile.
 
+### Compare two checkouts
+
+Run from the head checkout. Build each server in its own directory first.
+
+```bash
+npx tare-mcp check --live --base-directory ../base-checkout --explain
+```
+
+For example, suppose the current standard catalog costs 535 tokens, read-only costs 346, and the previous read-only catalog cost 330. The read-only row shows `delta: -189` compared with standard, `revisionDelta: 16` compared with its own baseline, and `headroom: 54` under a 400-token budget.
+
+Use [`baseline: auto`](#publish-one-comment-per-pull-request) in GitHub Actions to create a temporary base checkout.
+
+## GitHub Action
+
+The [tare-mcp Action](https://github.com/marketplace/actions/tare-mcp) checks a single project or compares several profiles.
+
+| What you want to check | Action inputs | What Tare reads |
+| --- | --- | --- |
+| Total cost of one project | `budget` | Live project configs |
+| Several modes against one cap | `compare: "true"` and profile paths | Saved live reports, or MCP configs with `live: "true"` |
+| Each mode against its own cap or PR base | `config: tare.config.json` | Files named in [the policy](#set-limits-in-tareconfigjson) |
+
+The Action always uses strict checks. Live inspection can run commands from either revision and contact hosted servers. Use a trusted checkout and keep credentials out of untrusted jobs. A read-only GitHub token doesn't isolate a process from other files or secrets on the runner.
+
+### Check one project
+
+Save the following workflow as `.github/workflows/tare.yml`. Run it from the project directory that contains your MCP config. Add any project-specific install or build steps before the check. Use a runner with Bash, Node.js 22.12+ and npm registry access.
+
+The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/action.yml) installs locked dependencies in its own directory and uses the CLI from the same Git revision. Pin the Action to a reviewed commit for production.
+
+```yaml
+name: MCP context budget
+on: pull_request
+permissions:
+  contents: read
+
+jobs:
+  tare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: nishantmodak/tare-mcp@v0.8.0
+        id: tare
+        with:
+          budget: 40000
+          badge: tare-budget.svg
+          explain: "true"
+```
+
+A total of exactly 40,000 passes. Incomplete inspections fail even when the visible tools fit. See [strict checks](#strict-checks) for details.
+
+### Compare profiles in GitHub Actions
+
+Replace the last step in the workflow above with this one. The example assumes you have saved one `tare-mcp --strict --json` report per profile in `.tare/`. Supply `standard` and at least one variant. Keep server names, transports and tokenizer settings consistent across profiles.
+
+```yaml
+- uses: nishantmodak/tare-mcp@v0.8.0
+  id: tare
+  with:
+    compare: "true"
+    working-directory: .tare
+    standard: standard.json
+    read-only: read-only.json
+    code-mode: code-mode.json
+    code-mode-read-only: code-mode-read-only.json
+    budget: 40000
+```
+
+**Saved reports are the default.** Comparison reads only the named files and starts no MCP servers. Strict mode checks report completeness and consistency. It cannot verify who produced the reports or whether they reflect the current commit. For a required CI check, generate them in a trusted job for the revision under test. For raw `tools/list` snapshots, use the [offline CLI](#compare-saved-catalogs-offline) without `--strict`.
+
+**For trusted live configs**, add `live: "true"` under `with` and point each file at an MCP config. This can run commands and contact endpoints. Use a trusted checkout and keep secrets away from untrusted pull requests. To try the [four-profile example](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/profiles) in this repository, set `working-directory: examples/profiles` and `live: "true"` with the filenames above.
+
+Each row in the job summary shows the change from standard. All profiles share the budget in this mode. For separate limits, switch to `config` and move the profile paths and limits into the policy file.
+
 ### Publish one comment per pull request
 
-This example assumes the repository already contains `tare.config.json` and the profile files above, with self-contained MCP commands on both revisions. Run live checks only on trusted code. For repositories accepting untrusted changes, keep live jobs isolated from secrets and credentials. To check saved live reports instead, omit `live` and generate trustworthy reports for each revision.
+Use this workflow instead of the single-project example. Start with a [policy](#set-limits-in-tareconfigjson) and a config file for each profile in both checkouts. Run live checks only on trusted code. If your profiles point to saved reports, omit `live` and make sure both revisions contain complete, freshly generated reports.
 
 ```yaml
 name: MCP profile budgets
@@ -502,503 +515,25 @@ jobs:
           data: ${{ needs.tare.outputs.data }}
 ```
 
-Pin both Actions to the same reviewed commit for production. The measurement job compares the checked-out code with the PR base SHA in a temporary Git worktree. Fetch full history so the base is available. Install or build the current server before the check. To prepare the base, set `base-setup: prepare-base.sh`. Tare reads that trusted Bash file from the current revision and runs it in the corresponding base directory. For separately built checkouts, replace `baseline: auto` with `base-directory: path/to/prepared/base` relative to the workspace. A private snapshot path also works as `baseline`.
+Pin both Actions to the same reviewed commit for production. Install or build the current server before the check.
+
+#### Choose a baseline
+
+- **Automatic checkout.** `baseline: auto` compares the PR head with the PR base SHA in a temporary Git worktree. Fetch full history so the base is available. If the base needs a build, set `base-setup: prepare-base.sh`. Tare reads that trusted Bash file from the current revision and runs it in the corresponding base directory.
+- **Prepared checkout.** Replace `baseline: auto` with `base-directory: path/to/prepared/base` relative to the workspace.
+- **[Saved snapshot](#try-the-four-profile-example).** Put its relative path in `baseline` and omit `base-setup`.
+
+#### Keep write access separate
 
 Protect the policy and workflow files with code review so a PR cannot silently raise its own limits. The second job needs no checkout. It uses only bounded counts, sanitized identifiers and paths from the first job. These names can still be sensitive. Omit `comment` and the entire `publish` job to keep results in the job summary. Never execute pull request code with a write token or use `pull_request_target` to run live checks.
 
-The publisher updates its existing bot comment, including on budget failures. It skips identical updates and stays quiet when token costs are unchanged and all checks pass. A lower budget can fail even with zero token growth. The comment shows the failure and any exceeded growth limits. A passing revert clears the old result. Forks, Dependabot, closed PRs, outdated revisions and incomplete checks skip publishing. A permission failure leaves the measurement in the job summary. The check remains the source of truth if an earlier comment is still visible.
+The publisher updates one bot comment and skips identical updates. An unchanged, passing PR gets no comment. A lower budget can still fail at zero growth. A passing revert clears the old result.
 
-### Measure the review workflow
+Forks, Dependabot, closed PRs, stale runs and incomplete checks skip publishing. If a previous comment is still visible, check the latest job summary. It also shows the result when write permission is missing.
 
-Saved-report diffs skip loading the live MCP SDK, discovery library and tokenizer. A live check still lists tools on each revision. Within one invocation, Tare reuses up to 4,096 identical local tool measurements and their field breakdowns. API counts and live catalogs are excluded from that cache.
+The `!cancelled()` condition lets the publisher report a budget failure. Keep the nonempty data check so a failed inspection can't overwrite a previous result.
 
-To compare CLI latency from a source checkout, point the benchmark at two installed CLI entry points and the same pair of complete live reports.
-
-```bash
-node scripts/bench-diff.mjs old/node_modules/tare-mcp/dist/cli.js new/node_modules/tare-mcp/dist/cli.js base.json head.json
-```
-
-It warms up once, alternates execution order across nine pairs, verifies matching summaries and reports median wall time including Node startup and JSON output. Measure server startup and CI setup separately. Smaller definitions alone cannot predict total task cost. Include discovery, tool calls, results, retries and answer quality in an agent evaluation.
-
-### Upgrade from 0.7.1
-
-Existing `compare: "true"` workflows and single-report baselines keep their behavior. For independent budgets and PR history, replace `compare` and its profile and limit inputs with `config`. Move those settings into the policy. Keep `live: "true"` for trusted configs. Use `check --snapshot` for a multi-profile baseline. Individual `--json` reports remain valid for `diff`.
-
-In Node.js, `compareProfiles(reports, { budgets: { readOnly: 400 } })` applies per-profile caps. For a policy check, use `checkProfiles(policy, currentReports, baseReports, true)` with report objects keyed by profile. The final argument enables field changes. `renderCheck(result)` returns Markdown. The package also exports `configSchema`, `renderProfileBadge` and `renderDiffMarkdown`.
-
-## Hosted MCP Quickstart
-
-Use this when you want to inspect a real hosted MCP endpoint.
-
-```bash
-mkdir -p /tmp/tare-mcp-hosted
-cd /tmp/tare-mcp-hosted
-cat > .mcp.json <<'JSON'
-{
-  "mcpServers": {
-    "last9": {
-      "type": "http",
-      "url": "https://mcp.last9.io/mcp",
-      "headers": {
-        "Authorization": "Bearer ${LAST9_MCP_TOKEN}"
-      }
-    }
-  }
-}
-JSON
-export LAST9_MCP_TOKEN="..."
-npx tare-mcp --timeout 10000
-```
-
-The hosted example config points at Last9's observability MCP endpoint:
-
-```txt
-https://mcp.last9.io/mcp
-```
-
-To use a different hosted MCP server, edit the `url` and `headers` in `.mcp.json`. Any Streamable HTTP MCP server works here.
-
-If the token is missing or invalid, `tare-mcp` reports a `401 Unauthorized` fallback instead of crashing.
-
-Expected shape with valid credentials:
-
-```txt
-Inspecting last9 via streamable-http...
-
-tare-mcp — MCP context weight
-
-Config files found: 1
-Servers analyzed: 1
-Inspection mode: live default
-Tools exposed: ...
-```
-
-## Scenario Examples
-
-Scenario files live in [`examples/scenarios`](examples/scenarios):
-
-- [`hosted-streamable-http.mcp.json`](examples/scenarios/hosted-streamable-http.mcp.json): hosted Streamable HTTP MCP with bearer-token auth.
-- [`local-stdio.mcp.json`](examples/scenarios/local-stdio.mcp.json): packaged stdio MCP server.
-- [`examples/scenarios/README.md`](examples/scenarios/README.md): copy-paste commands for each scenario.
-
-For a no-credentials local Streamable HTTP smoke test, use [`examples/live-streamable-http`](examples/live-streamable-http):
-
-```bash
-pnpm install
-pnpm build
-cd examples/live-streamable-http
-node server.mjs
-```
-
-Then in another terminal:
-
-```bash
-cd examples/live-streamable-http
-mkdir -p .home
-HOME="$PWD/.home" node ../../dist/cli.js
-```
-
-The temporary `HOME` keeps local smoke tests focused on the example `.mcp.json` instead of mixing in your real Claude or editor MCP configs.
-
-Expected local smoke-test shape:
-
-```txt
-Inspecting tare-live-http-example via streamable-http...
-
-tare-mcp — MCP context weight
-
-Config files found: 1
-Servers analyzed: 1
-Inspection mode: live default
-Tools exposed: 2
-
-Worst servers:
-1. tare-live-http-example ...
-
-Worst tools:
-1. tare-live-http-example.search_docs ...
-2. tare-live-http-example.read_doc ...
-```
-
-## Example output
-
-```txt
-tare-mcp — MCP context weight
-
-MCP made tools easy to connect. It did not make them cheap to carry.
-
-Config files found: 2
-Servers analyzed: 3
-Inspection mode: live default
-Tools exposed: 418
-
-Estimated context weight:
-- Claude estimate:        ~143,200 tokens
-- OpenAI cl100k estimate: ~138,400 tokens
-
-Context window usage:
-- 200k window: 72%
-- 128k window: 112%
-- 64k window: 224%
-
-Worst servers:
-1. github       ~67,410 Claude tokens   188 tools
-2. notion       ~41,800 Claude tokens    96 tools
-3. linear       ~34,010 Claude tokens   134 tools
-
-Worst tools:
-1. github.create_pull_request      ~3,912 Claude tokens
-2. notion.query_database           ~3,110 Claude tokens
-3. linear.create_issue             ~2,440 Claude tokens
-
-Overlap warnings: 3 clusters
-
-1. search intent
-   github.search_code
-   filesystem.grep
-   linear.search_issues
-   → Prefer one search surface per workflow.
-
-2. file write
-   filesystem.write_file
-   github.create_or_update_file
-   → Disable duplicate write paths unless explicitly needed.
-
-3. issue creation
-   github.create_issue
-   linear.create_issue
-   jira.create_issue
-   → Disable duplicate write paths unless explicitly needed.
-
-Recommendations:
-- Split large MCP servers into task-specific profiles.
-- Prefer read-only profiles for common workflows.
-- Avoid exposing multiple tools for the same intent unless needed.
-- Disable rarely used write/admin tools.
-- Use `tare-mcp --budget 40000` to enforce a context budget.
-- Use `tare-mcp --json` to track this in CI.
-```
-
-## Supported transports
-
-`tare-mcp` supports:
-
-- stdio MCP servers
-- Streamable HTTP MCP servers
-- programmatic tool definitions through `measureTools()`
-
-SSE may be supported best-effort later.
-
-If a server cannot be inspected because credentials are missing, the endpoint is wrong, or the transport is unsupported, `tare-mcp` falls back to static-insufficient mode and says so clearly.
-
-## Static vs live inspection
-
-Live inspection is the default because it asks MCP servers for the tool definitions they actually expose through `tools/list`.
-
-```bash
-npx tare-mcp
-```
-
-Static-only mode does not spawn stdio MCP servers and does not call hosted MCP URLs:
-
-```bash
-npx tare-mcp --no-exec
-```
-
-Static-only mode is insufficient for packaged or hosted MCP servers because config files usually contain only commands, args, URLs, and headers. They do not contain the tool schemas the model receives.
-
-## Accuracy
-
-`tare-mcp` reports estimates, not exact truth.
-
-Live inspection shows the actual tool definitions exposed by your MCP servers at inspection time.
-
-Token counts are still model-dependent. `tare-mcp` shows both Claude and OpenAI cl100k estimates where possible.
-
-By default, Claude token counts are local approximations. API-backed Claude token counting is optional and must be explicitly enabled:
-
-```bash
-npx tare-mcp --claude-tokenizer api
-```
-
-That mode requires `ANTHROPIC_API_KEY`. It sends tool definitions and server metadata, including command arguments, to Anthropic's `POST /v1/messages/count_tokens` endpoint. Offline profile comparison always stays local.
-
-Environment variables that control tokenization:
-
-| Variable                           | Values         | Default             | Description                                     |
-| ---------------------------------- | -------------- | ------------------- | ----------------------------------------------- |
-| `ANTHROPIC_API_KEY`                | string         | —                   | Required for `--claude-tokenizer api`           |
-| `TARE_CLAUDE_TOKENIZER`            | `local`, `api` | `local`             | Override `--claude-tokenizer` via env           |
-| `TARE_ANTHROPIC_MODEL`             | model ID       | `claude-sonnet-4-6` | Model used for API-backed token counting        |
-| `TARE_DISABLE_ANTHROPIC_TOKEN_API` | `1`            | unset               | Disable API-backed counting even when requested |
-
-## Security model
-
-`tare-mcp` is local-first.
-
-By default, it does not call cloud tokenization APIs.
-
-Live inspection does execute configured stdio MCP server commands and calls configured hosted MCP URLs so it can ask them for their actual tool definitions.
-
-Use `--no-exec` for static-only mode, but note that static-only mode is insufficient for packaged or hosted MCP servers because it cannot see exposed tool schemas.
-
-Use an HTTP or HTTPS URL without embedded credentials for hosted MCP. Supply credentials in headers and use HTTPS for remote endpoints. Tare omits HTTP error bodies from diagnostics. For the optional token API and OTLP exporter, configure the final endpoint directly. Neither follows redirects.
-
-Reports omit the configured environment and headers. Tare attempts to redact known credentials from inspection errors. Server-provided descriptions, names, command arguments and schema paths can still contain sensitive data. Review logs and reports before sharing them.
-
-## Config discovery
-
-`tare-mcp` discovers MCP configs from common locations:
-
-```txt
-./.mcp.json
-./mcp.json
-./.cursor/mcp.json
-./.vscode/mcp.json
-~/.claude.json
-~/.claude/mcp.json
-~/.claude/settings.json
-~/.claude/settings.local.json
-~/Library/Application Support/Claude/claude_desktop_config.json
-~/.config/Claude/claude_desktop_config.json
-~/.config/claude/claude_desktop_config.json
-~/.config/tare/mcp.json
-```
-
-Supported server maps:
-
-```json
-{
-  "mcpServers": {}
-}
-```
-
-```json
-{
-  "servers": {}
-}
-```
-
-```json
-{
-  "mcp": {
-    "servers": {}
-  }
-}
-```
-
-See [`examples/stdio.mcp.json`](examples/stdio.mcp.json) and [`examples/streamable-http.mcp.json`](examples/streamable-http.mcp.json).
-
-## JSON usage
-
-```bash
-npx tare-mcp --json > tare-report.json
-```
-
-The JSON report includes:
-
-- version and generation time
-- summary counts
-- per-server inspection mode and confidence
-- both Claude and OpenAI cl100k estimates
-- per-tool estimates
-- overlap clusters
-- recommendations
-- warnings
-
-See the [security model](#security-model) before publishing a report.
-
-## PR regression checks
-
-`tare-mcp diff` compares two `tare-mcp --json` reports. It is built for pull requests: generate a fresh report in CI, compare it to a committed baseline, and fail when the MCP surface grows beyond a threshold.
-
-Use `diff --strict` to reject incomplete inputs before comparing them. Both reports must describe live servers with at least one tool in total and no warnings. Invalid inputs exit with code 2. For programmatic reports from `measureTools()`, omit `--strict` on the diff command.
-
-Diff mode only reads JSON files. It does not spawn stdio servers, call hosted MCP URLs, or re-run live inspection.
-
-### Find the field that changed
-
-Run `npx tare-mcp explain --strict --json` at each revision and save the outputs as `base.json` and `head.json`. Then run the comparison offline.
-
-```bash
-npx tare-mcp diff --strict --explain --markdown base.json head.json --max-token-increase-percent 5
-```
-
-For example, a longer parameter description could produce this row.
-
-| Tool | Field | Before | After | Change |
-| --- | --- | ---: | ---: | ---: |
-| `notes.search_notes` | `/inputSchema/properties/query/description` | 12 | 44 | +32 |
-
-The field is a JSON Pointer in the tool definition. It does not identify a source file or line number. Tare uses local token weights to allocate each whole-tool estimate across fields. If a field’s weight stays the same but its allocated share moves, Tare groups that movement into an `allocation` row after the changed fields. This keeps the totals consistent without pointing at untouched fields. Equal-weight text edits can be invisible to a token diff. Deep schemas stop splitting at depth 32. Enum values, defaults and examples stay grouped. New and removed tools appear as whole tools. Server overhead has its own `/serverMetadata` row. Use `--json` to preserve full paths and unsanitized identifiers in `changes[]`.
-
-Version 0.8 adds `schemaVersion: 1` and requires counting provenance on versioned inspection reports. The reported method reflects the counter used. A disabled or unavailable Claude API produces a local estimate. A run that combines API counts with local estimates is marked `mixed`. Strict checks reject fallback warnings. Live configured checks also record the Git revision when available. Strict diffs reject known incompatible counting methods. Older reports remain readable. Without detailed `breakdown.sections` on both sides, Tare falls back to common top-level fields or whole tools and warns about partial attribution.
-
-### Compare whole reports
-
-Generate a baseline from a trusted revision. Before committing it, review the JSON for local paths, command arguments, tool descriptions, and other private details. Keep secrets out of command arguments.
-
-```bash
-mkdir -p .tare
-npx tare-mcp --strict --json > .tare/baseline.json
-git add .tare/baseline.json
-```
-
-Compare the current branch against that baseline:
-
-```bash
-npx tare-mcp --strict --json > tare-report.json
-npx tare-mcp diff --strict --base .tare/baseline.json --head tare-report.json
-```
-
-Example output:
-
-```txt
-tare-mcp diff - MCP context regression
-
-Base: .tare/baseline.json (0.2.0)
-Head: tare-report.json (0.2.0)
-
-Summary:
-- Servers: 3 -> 4 (+1)
-- Tools: 418 -> 443 (+25)
-- Claude tokens: ~143,200 -> ~151,620 (~+8,420)
-- OpenAI cl100k tokens: ~138,400 -> ~146,310 (~+7,910)
-- Overlap clusters: 2 -> 3 (+1)
-
-New servers:
-- notion: 96 tools, ~41,800 Claude tokens
-
-Largest changes to existing servers:
-- github: 188 -> 200 (+12) tools, ~+8,420 Claude tokens
-```
-
-Fail a PR when context weight or tool surface grows too much:
-
-```bash
-npx tare-mcp diff \
-  --base .tare/baseline.json \
-  --head tare-report.json \
-  --max-token-increase 5000 \
-  --max-tool-increase 20 \
-  --max-server-increase 1 \
-  --max-overlap-increase 0
-```
-
-Token thresholds use the Claude estimate by default. Use OpenAI cl100k estimates when that is the budget you care about:
-
-```bash
-npx tare-mcp diff \
-  --base .tare/baseline.json \
-  --head tare-report.json \
-  --max-token-increase 5000 \
-  --tokenizer openai
-```
-
-The selected tokenizer applies to threshold math and to the server/tool detail sections in human output. Token values are always rendered as estimates with `~`.
-
-Human output shows new servers, removed servers, largest changes to existing servers, new tools, removed tools, changed tools, and overlap-cluster changes. JSON output is available for automation:
-
-```bash
-npx tare-mcp diff --strict --base .tare/baseline.json --head tare-report.json --json
-```
-
-When a growth is intentional, regenerate `.tare/baseline.json` on the accepted setup and commit that change in the same PR.
-
-Exit codes:
-
-| Code | Meaning                                                                                          |
-| ---: | ------------------------------------------------------------------------------------------------ |
-|  `0` | Diff completed and thresholds passed, or no thresholds were set.                                 |
-|  `1` | A configured regression threshold was exceeded.                                                  |
-|  `2` | Invalid usage or invalid input, including missing files, invalid JSON, or missing report fields. |
-
-Estimates are still estimates. The value of the baseline workflow is consistency: the same tool estimates are compared over time, so accidental MCP bloat becomes visible during review.
-
-## CI usage
-
-Use Node.js 22.12+ (24 recommended) and `tare-mcp` 0.6.0 or later. Install your MCP servers and provide any required credentials before running the check. Run it from the directory containing `.mcp.json`.
-
-```bash
-npx --yes tare-mcp --strict --budget 40000 --json > tare-report.json
-```
-
-`--strict` checks only the project files `.mcp.json`, `mcp.json`, `.cursor/mcp.json` and `.vscode/mcp.json` in the working directory. It ignores home-directory configs and cached Claude sessions. A project config that resolves outside this directory through a symlink fails the check. Tare checks all discovered configs for parsing warnings and duplicate enabled names before running any commands. Explicit `compare --live` paths are handled separately, one trusted config per profile.
-
-The check exits with code 1 if any of these conditions apply.
-
-- No project config, no enabled servers, or zero tools across all servers
-- A server falls back to static inspection, or the report contains warnings
-- The report has duplicate server or tool identifiers, invalid live inspection data or inconsistent token totals
-- The selected token estimate exceeds the budget
-
-The JSON report includes `metadata.strictFailures` and, when a budget is set, `metadata.budgetExceeded`. Without `--strict`, incomplete inspections remain advisory.
-
-Live inspection runs configured commands and contacts hosted endpoints. Strict mode validates measurements and provides no process isolation. Use trusted configurations and keep secrets out of untrusted pull request jobs. For a static inventory, use `--no-exec --json`. Static data cannot pass a strict check.
-
-### GitHub Action
-
-Save the following workflow as `.github/workflows/tare.yml`. The example assumes your MCP commands are available on the runner. Add any project-specific install or build steps before the check. Use a runner with Bash, Node.js 22.12+ and npm registry access.
-
-The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/action.yml) always runs in strict mode and uses the CLI from the same Git revision. It installs locked dependencies in the Action directory. Pin the Action to a reviewed commit for production.
-
-```yaml
-name: MCP context budget
-on: pull_request
-permissions:
-  contents: read
-
-jobs:
-  tare:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - uses: nishantmodak/tare-mcp@v0.8.0
-        id: tare
-        with:
-          budget: 40000
-          badge: tare-budget.svg
-          explain: "true"
-```
-
-#### Compare profiles in GitHub Actions
-
-Replace the last step in the workflow above with this one. The example assumes you have saved one `tare-mcp --strict --json` report per profile in `.tare/`. Supply `standard` and at least one variant. Keep server names, transports and tokenizer settings consistent across profiles.
-
-```yaml
-- uses: nishantmodak/tare-mcp@v0.8.0
-  id: tare
-  with:
-    compare: "true"
-    working-directory: .tare
-    standard: standard.json
-    read-only: read-only.json
-    code-mode: code-mode.json
-    code-mode-read-only: code-mode-read-only.json
-    budget: 40000
-```
-
-**Saved reports are the default.** Comparison reads only the named files and starts no MCP servers. Strict mode checks report completeness and consistency. It cannot verify who produced the reports or whether they reflect the current commit. For a required CI check, generate them in a trusted job for the revision under test. For raw `tools/list` snapshots, use the [offline CLI](#compare-saved-catalogs-offline) without `--strict`.
-
-**For trusted live configs**, add `live: "true"` under `with` and point each file at an MCP config. This can run commands and contact endpoints. Use a trusted checkout and keep secrets away from untrusted pull requests. To try the [four-profile example](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/profiles) in this repository, set `working-directory: examples/profiles` and `live: "true"` with the filenames above.
-
-The job summary shows changes from standard. For the bundled example with the default Claude estimate, it looks like this.
-
-| Profile | Tools | Tokens | Change from standard | Status |
-| --- | ---: | ---: | ---: | --- |
-| Standard | 5 | 535 | baseline | OK |
-| Standard + read-only | 3 | 346 | -189 (-35.3%) | OK |
-| Code mode | 2 | 240 | -295 (-55.1%) | OK |
-| Code mode + read-only | 2 | 247 | -288 (-53.8%) | OK |
-
-Every profile, including standard, must fit the budget. An incomplete measurement or budget overrun fails the step and appears in the table. An unreadable or invalid input can stop the step before a report is written. The estimates cover upfront definitions and metadata. Tare does not verify access permissions. For explanations, badges, baselines or growth limits across profiles, use a [configured check](#profile-budgets-and-pr-comments).
-
-#### Action inputs
+### Action inputs
 
 All inputs are optional. With no inputs, the Action checks that the project exposes a complete live tool list. Only configured limits can fail a check for growth.
 
@@ -1015,11 +550,11 @@ All inputs are optional. With no inputs, the Action checks that the project expo
 | `read-only` | Unset | Standard read-only profile |
 | `code-mode` | Unset | Full-access code mode profile |
 | `code-mode-read-only` | Unset | Read-only code mode profile |
-| `explain` | `false` | Set to `"true"` for field breakdowns and ranked suggestions in the report |
+| `explain` | `false` | Show ranked suggestions for an inspection or field changes in a configured check. Unavailable with `compare` |
 | `budget` | Unset | Maximum estimated tokens. A count equal to the budget passes |
-| `tokenizer` | `claude` | Use `openai` for cl100k estimates in both budget and growth checks |
+| `tokenizer` | Policy or `claude` | Overrides the policy. Use `openai` for cl100k estimates |
 | `timeout` | `5000` | Milliseconds allowed per live server |
-| `badge` | Unset | Output path ending in `.svg`. Requires a budget |
+| `badge` | Unset | Output path ending in `.svg`. Requires a budget for each profile. Unavailable with `compare` |
 | `baseline` | Unset | Inspection JSON, or a snapshot path or `auto` for configured checks |
 | `max-token-increase-percent` | Unset | Allowed percentage growth against an inspection baseline |
 | `max-token-increase` | Unset | Allowed increase in estimated tokens |
@@ -1027,7 +562,7 @@ All inputs are optional. With no inputs, the Action checks that the project expo
 | `max-server-increase` | Unset | Allowed increase in total server count |
 | `max-overlap-increase` | Unset | Allowed number of new overlap clusters |
 
-For growth limits, [commit a reviewed baseline](#pr-regression-checks) and add these inputs under `with`. A value of `0` rejects any increase.
+For a single-project growth check, [prepare a reviewed baseline](#pr-regression-checks) and add these inputs under `with`. A value of `0` rejects any increase.
 
 ```yaml
 baseline: .tare/baseline.json
@@ -1037,40 +572,23 @@ max-server-increase: 0
 max-overlap-increase: 0
 ```
 
-#### Action outputs
+With `config`, set all budgets and growth limits in the policy. `max-overlap-increase` is only available for single-project diffs. `compare` accepts a shared budget and does not support a baseline.
 
-The Action writes a GitHub job summary. In inspection mode with `explain: "true"`, the summary and logs include up to three suggestions with sanitized server names, tool names and schema paths, even when the budget fails. Leave it off for sensitive catalogs. Treat the full JSON as private because it can include descriptions, arguments, paths and other config details.
+### Action outputs
+
+The Action writes a GitHub job summary. The output examples assume the step has `id: tare`. In the PR workflow above, use `steps.measure.outputs` instead. In inspection mode with `explain: "true"`, the summary and logs include up to three suggestions with sanitized server names, tool names and schema paths, even when the budget fails. Leave it off for sensitive catalogs. Treat the full JSON as private because it can include descriptions, arguments, paths and other config details.
 
 | Output | Value |
 | --- | --- |
-| `${{ steps.tare.outputs.tokens }}` | Selected estimate, or the standard profile's estimate in comparison mode. Omitted if any inspection is incomplete |
+| `${{ steps.tare.outputs.tokens }}` | Selected estimate, or the standard profile's estimate for comparisons and configured checks. Omitted if any inspection is incomplete |
 | `${{ steps.tare.outputs.comment-data }}` | Bounded JSON for the publisher when requested on a complete configured check |
-| `${{ steps.tare.outputs.report }}` | Absolute path to the inspection JSON or comparison JSON with `passed` and `profiles[]` on the runner |
-
-#### Troubleshooting
-
-| Symptom | What to check |
-| --- | --- |
-| No MCP configuration found | Set `working-directory` to the directory containing the tracked config. Strict mode skips personal configs. |
-| Incomplete inspection | Check the server warning, install the command or build its entry point, and verify any required credentials on trusted runs. Increase `timeout` for slow startup. |
-| Baseline rejected | Generate both reports with `--strict --json` and the same CLI version. Check the baseline path relative to the project. |
-| Incomplete comparison | Check the row's status. Use complete saved live reports or enable `live` for trusted configs. Verify that all profiles expose the same servers and transports. |
-| Budget exceeded | Check the job summary and inspect the largest tools in the JSON report. Review changes before raising limits. |
-| Badge missing from README | Commit the SVG and reference its repository path. Files generated on a runner disappear when the job ends. |
-
-To reproduce a failure, run `npx --yes tare-mcp@0.8.0 --strict --budget 40000` from the same project directory. For a [two-tool example](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/live-stdio) without credentials, run these commands in a fresh directory.
-
-```bash
-npm install --no-save --ignore-scripts tare-mcp@0.8.0
-cd node_modules/tare-mcp/examples/live-stdio
-node ../../dist/cli.js --strict --budget 40000
-```
+| `${{ steps.tare.outputs.report }}` | Absolute path on this runner to the inspection, comparison or configured check JSON. Only comparisons and configured checks contain `profiles[]` |
 
 ### Token budget badge
 
-This badge measures the [two-tool stdio example](examples/live-stdio) against a 40,000-token budget.
+This is the [two-tool example](#two-tool-example) with a 40,000-token budget.
 
-[![tare-mcp example token budget](examples/live-stdio/tare-budget.svg)](examples/live-stdio)
+[![Two-tool example using 339 of 40,000 tokens](https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/examples/live-stdio/tare-budget.svg)](#two-tool-example)
 
 Generate your own SVG locally with the CLI or use the Action's `badge` input above. Both accept an `.svg` path and create missing parent directories.
 
@@ -1091,11 +609,143 @@ The badge shows the estimated tokens and budget in green when within budget and 
 - run: git diff --exit-code -- tare-budget.svg
 ```
 
-## Claude Code Hook
+### Troubleshooting
 
-Register `tare-mcp hook` as a Claude Code `Stop` hook to automatically emit MCP tool surface telemetry after every session turn.
+| Symptom | What to check |
+| --- | --- |
+| No MCP configuration found | Set `working-directory` to the directory containing the tracked config. Strict mode skips personal configs. |
+| Incomplete inspection | Check the server warning, install the command or build its entry point, and verify any required credentials on trusted runs. Increase `timeout` for slow startup. |
+| Inspection baseline rejected | Generate both reports with `--strict --json` and the same CLI version. Check the baseline path relative to the project. |
+| Incomplete comparison | Check the row's status. Use complete saved live reports or enable `live` for trusted configs. Verify that all profiles expose the same servers and transports. |
+| Budget exceeded | Check the job summary and inspect the largest tools in the JSON report. Review changes before raising limits. |
+| Badge missing from README | Commit the SVG and reference its repository path. Files generated on a runner disappear when the job ends. |
+| Snapshot rejected | Use `check --snapshot` with the same profiles. A single `--json` report belongs to `diff`. |
+| PR base unavailable | Check the event type, `fetch-depth: 0` and the profile paths on the base revision. Build the base server with `base-setup` if needed. |
+| No comment | Check whether there was a cost change or failure. Check the publisher job condition, `comment-data` and write permission. |
 
-Add to `~/.claude/settings.json`:
+To reproduce a single-project check locally, run `npx --yes tare-mcp@0.8.0 --strict --budget 40000` from the same project directory. Adjust the budget to match your workflow.
+
+## Using tare-mcp in your agent
+
+If your agent already has the full `tools` array, pass it to `measureTools`. This counts locally without reconnecting to the server. The package uses ES modules.
+
+```bash
+npm install tare-mcp
+```
+
+```js
+import { measureTools } from "tare-mcp";
+
+const report = await measureTools(tools, { budget: 40_000, explain: true });
+console.log(report.summary.estimatedTokens);
+
+if (report.metadata.budgetExceeded) {
+  throw new Error("MCP tools exceed the context budget");
+}
+```
+
+### Measure an existing MCP connection
+
+The MCP TypeScript SDK returns a page with a `tools` array and an optional `nextCursor`. Pass the combined array to `measureTools`. The example assumes you already have a connected SDK client.
+
+```js
+import { measureTools } from "tare-mcp";
+
+async function listTools(client, server) {
+  const tools = [];
+  const seen = new Set();
+  let cursor;
+  do {
+    const page = await client.listTools(cursor ? { cursor } : {});
+    for (const tool of page.tools) tools.push({ ...tool, server });
+    cursor = page.nextCursor;
+    if (cursor !== undefined && (!cursor || seen.has(cursor))) {
+      throw new Error("Invalid tools/list cursor");
+    }
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return tools;
+}
+
+const tools = await listTools(mcpClient, "notes");
+const report = await measureTools(tools, { budget: 40_000, explain: true });
+
+console.log({
+  tools: report.summary.tools,
+  tokens: report.summary.estimatedTokens,
+  overBudget: report.metadata.budgetExceeded
+});
+```
+
+The budget applies to the Claude estimate. Exceeding it sets `metadata.budgetExceeded`. Your application decides whether to log, warn or throw.
+
+`measureTools` accepts MCP `inputSchema` and Claude `input_schema`. It counts `_meta` unless `metadata` is present. Set `serverName` in the options for tools without a `server`. The fallback is `agent`.
+
+For multiple servers, keep the server names so Tare can report per-server totals and flag overlapping tools across servers.
+
+```js
+const [notes, issues] = await Promise.all([
+  listTools(notesClient, "notes"),
+  listTools(issuesClient, "issues")
+]);
+const combined = await measureTools([...notes, ...issues]);
+console.log(combined.overlapClusters);
+```
+
+An explained report includes field costs and ranked suggestions in `optimizations`. Use `rankOptimizations(report, "openai")` to rerank the retained sections by cl100k. For logging, prefer counts over full reports, which can contain descriptions and other private data.
+
+### Compare in-memory catalogs
+
+```js
+import { compareProfiles, measureTools } from "tare-mcp";
+
+const standard = await measureTools(standardTools);
+const readOnly = await measureTools(readOnlyTools);
+const result = compareProfiles(
+  { standard, readOnly },
+  { budget: 40_000, budgets: { readOnly: 10_000 } }
+);
+console.table(result.profiles);
+if (!result.passed) process.exitCode = 1;
+```
+
+Both catalogs must cover the same servers. `compareProfiles` accepts programmatic reports by default. Strict comparison and `checkProfiles` require live inspections.
+
+### Compare saved inspections
+
+`loadReport` validates an individual inspection report. For a single diff, pass its `report` property to `diffReports`.
+
+```js
+import { diffReports, loadReport, renderDiffMarkdown } from "tare-mcp";
+
+const base = await loadReport("before.json");
+const head = await loadReport("after.json");
+const diff = diffReports(base.report, head.report, {
+  basePath: base.path,
+  headPath: head.path,
+  explain: true
+});
+console.log(renderDiffMarkdown(diff));
+```
+
+For multiple profiles, pass a parsed policy and two objects keyed by profile name to `checkProfiles(policy, currentReports, baseReports, true)`. Each value is a complete live report. The final argument enables field changes. Use `renderCheck(result)` for Markdown or `renderProfileBadge(result)` for an SVG when every profile has a budget. See [profile settings](#set-limits-in-tareconfigjson).
+
+### Optional Claude API counting
+
+`measureTools` counts locally by default. It doesn't discover configs or start servers. The following option sends tool definitions and server metadata to Anthropic's token counting API.
+
+```ts
+const apiReport = await measureTools(tools, {
+  claudeTokenizerMode: "api",
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY
+});
+```
+
+Check `apiReport.warnings` and `apiReport.provenance` before comparing results. See [accuracy](#accuracy) for the scope of the estimates.
+
+## Claude Code hook
+
+To export catalog measurements at the end of each turn, make `tare-mcp` available on the hook's PATH. Merge this entry into `~/.claude/settings.json` alongside your existing hooks.
 
 ```json
 {
@@ -1114,7 +764,7 @@ Add to `~/.claude/settings.json`:
 }
 ```
 
-Set environment variables (e.g. in `~/.zshrc`):
+Set an OTLP base URL in Claude Code's environment. The exporter appends `/v1/logs`. Supply credentials through your secret manager. The exporter and optional token counter reject redirects.
 
 ```bash
 export OTEL_EXPORTER_OTLP_ENDPOINT="https://otlp.last9.io"
@@ -1122,7 +772,7 @@ export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <token>"
 export TARE_HOOK_BUDGET=40000
 ```
 
-On every session turn-end, `tare-mcp hook` emits up to three structured OTLP log events:
+The hook runs live inspection and counts locally. It can send up to three records.
 
 | Event                               | Severity | When                                        |
 | ----------------------------------- | -------- | ------------------------------------------- |
@@ -1130,7 +780,7 @@ On every session turn-end, `tare-mcp hook` emits up to three structured OTLP log
 | `mcp.tool_surface.budget_exceeded`  | WARN     | When `TARE_HOOK_BUDGET` is set and exceeded |
 | `mcp.tool_surface.overlap_detected` | WARN     | When overlap clusters exist                 |
 
-Events include `claude.session_id` for cross-session correlation. The hook always exits 0 — it never blocks Claude Code.
+Records include the session ID when available. Overlap events include cluster labels. Without an endpoint, the hook skips inspection. Export failures go to stderr and don't block the turn.
 
 ### Environment variables
 
@@ -1141,178 +791,66 @@ Events include `claude.session_id` for cross-session correlation. The hook alway
 | `OTEL_SERVICE_NAME`           | no       | `claude-code` | OTel resource service name                  |
 | `TARE_HOOK_BUDGET`            | no       | —             | Token budget for `budget_exceeded` events   |
 
-## Publishing to npm
+## Accuracy
 
-This repository includes [`.github/workflows/publish-npm.yml`](.github/workflows/publish-npm.yml).
-Maintainers should use the [release checklist](https://github.com/nishantmodak/tare-mcp/blob/main/docs/releasing.md).
+Tare reports the upfront cost of tool definitions and server metadata. It also flags similar tools on different servers.
 
-To publish from GitHub Actions:
+Tare counts each tool and the server metadata separately with cl100k. For the default Claude estimate, it multiplies each count by 1.1 and rounds up. Model formatting can differ. Neither estimate includes runtime discovery, generated code, tool results, retries or server instructions.
 
-1. In the `tare-mcp` package settings on npm, add a GitHub Actions trusted publisher.
-2. Set the repository to `nishantmodak/tare-mcp`, the workflow filename to `publish-npm.yml`, and allow direct publishing.
-3. Leave the environment name empty, matching the workflow.
-4. Publish a GitHub release or run the workflow manually.
+Choose which estimate to display and enforce with `--tokenizer claude` or `--tokenizer openai`. `--claude-tokenizer api` changes how Tare obtains the Claude count.
 
-The workflow authenticates through short-lived OIDC credentials. It does not use an npm access token or GitHub Actions secret.
+That mode requires `ANTHROPIC_API_KEY`. It sends tool definitions and server metadata, including command arguments, to Anthropic's `POST /v1/messages/count_tokens` endpoint. Offline profile comparison always stays local.
 
-The workflow runs:
+The CLI reads these settings from the environment. An explicit `TARE_CLAUDE_TOKENIZER` takes precedence over the flag.
+
+| Variable                           | Values         | Default             | Description                                     |
+| ---------------------------------- | -------------- | ------------------- | ----------------------------------------------- |
+| `ANTHROPIC_API_KEY`                | string         | —                   | Required for `--claude-tokenizer api`           |
+| `TARE_CLAUDE_TOKENIZER`            | `local`, `api` | `local`             | Override `--claude-tokenizer` via env           |
+| `TARE_ANTHROPIC_MODEL`             | model ID       | `claude-sonnet-4-6` | Model used for API-backed token counting        |
+| `TARE_DISABLE_ANTHROPIC_TOKEN_API` | `1`            | unset               | Disable API-backed counting even when requested |
+
+Field weighting stays local even with the API enabled. If the API is unavailable, Tare warns and falls back to a local estimate. Strict checks fail on the warning.
+
+## Privacy
+
+Only inspect trusted projects live. Strict mode checks the results and does not sandbox the configured commands. Use HTTPS for remote endpoints and keep credentials in headers, out of URLs and command arguments. Tare omits HTTP error bodies, configured environment values and headers from reports. Names, descriptions, paths, arguments and server errors can still contain private data. Review reports and snapshots before sharing them.
+
+## Upgrading
+
+[0.8.0 release notes](https://github.com/nishantmodak/tare-mcp/releases/tag/v0.8.0) · [Changelog](https://github.com/nishantmodak/tare-mcp/blob/main/CHANGELOG.md) · [Release checklist](https://github.com/nishantmodak/tare-mcp/blob/main/docs/releasing.md)
+
+### Upgrade from 0.7.1
+
+Existing `compare: "true"` workflows and single-report baselines keep their behavior. For independent budgets and PR history, replace `compare` and its profile and limit inputs with `config`. Move those settings into the policy. Keep `live: "true"` for trusted configs. Use `check --snapshot` for a multi-profile baseline. Individual `--json` reports remain valid for `diff`.
+
+### Upgrade from 0.6.0
+
+Existing CLI commands, budgets and Action outputs still work. Upgrade the npm package and pin the Action to the new revision to use the new features.
+
+- **Check existing baselines.** Complete 0.6.0 reports work with `diff`. Recompute your baseline if tools contain literal tokenizer markers such as `<|endoftext|>` or your Node integration passes `_meta` without `metadata`. Both can change the count.
+- **Review configs.** Tare skips malformed definitions instead of dropping arguments, environment values or headers. Strict checks also reject duplicate server names, duplicate tools within a server and inconsistent totals.
+- **Opt in to explanations.** Run a fresh inspection with `explain` to generate field breakdowns and ranked suggestions. Older reports omit the underlying schemas.
+
+## Measure performance
+
+Saved-report diffs skip loading the live MCP SDK, discovery library and tokenizer. A live check still lists tools on each revision. Within one invocation, Tare reuses up to 4,096 identical local tool measurements and their field breakdowns. API counts and live catalogs are excluded from that cache.
+
+To compare CLI latency from a source checkout, point the benchmark at two installed CLI entry points and the same pair of complete live reports.
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm test
-pnpm run lint
-pnpm build
-npm pack --dry-run
-npm publish --access public
+node scripts/bench-diff.mjs old/node_modules/tare-mcp/dist/cli.js new/node_modules/tare-mcp/dist/cli.js base.json head.json
 ```
 
-The npm package is named `tare-mcp` because the unscoped `tare` package name is already occupied on npm.
-
-Users can install it with:
-
-```bash
-npm install --save-dev tare-mcp
-npx tare-mcp
-```
-
-For one-off usage:
-
-```bash
-npx tare-mcp
-```
-
-The installed binary is named `tare-mcp`, so global installs work as `tare-mcp`:
-
-```bash
-npm install --global tare-mcp
-tare-mcp
-```
-
-## CLI
-
-```txt
-Usage: tare-mcp [options]
-
-Analyze MCP context weight and tool ambiguity.
-
-MCP made tools easy to connect. It did not make them cheap to carry.
-
-Options:
-  --no-exec                    Static-only mode. Does not spawn MCP servers or call hosted MCP URLs.
-  --strict                     Inspect project configs only. Require live tools and no warnings.
-  --badge <path>               Write an SVG token budget badge. Requires --budget.
-  --timeout <ms>               Live inspection timeout per server. Default: 5000.
-  --budget <tokens>            Fail if estimated context weight exceeds budget.
-  --tokenizer <name>           Budget tokenizer: claude or openai. Default: claude.
-  --json                       Output JSON report.
-  --claude-tokenizer <mode>    Claude tokenizer mode: local or api. Default: local.
-  -h, --help                   Display help.
-```
-
-```txt
-Usage: tare-mcp explain [options] [server.tool]
-
-Break down per-tool token estimates by field and schema section.
-
-Options:
-  --top <n>    Show the n largest tools. Default: 5.
-  -h, --help   Display help.
-```
-
-```txt
-Usage: tare-mcp compare [options]
-
-Compare upfront token costs across server-provided tool catalogs.
-
-Options:
-  --standard <file>             Standard full-access baseline.
-  --read-only <file>            Standard read-only profile.
-  --code-mode <file>            Code mode full-access profile.
-  --code-mode-read-only <file>  Code mode read-only profile.
-  --live                        Inspect the supplied trusted MCP configs,
-                                including running commands.
-```
-
-```txt
-Usage: tare-mcp check [options]
-
-  --config <file>           Policy file. Default: tare.config.json.
-  --live                    Inspect trusted MCP configs instead of saved live reports.
-  --baseline <file>         Compare with a multi-profile snapshot.
-  --base-directory <dir>    Compare with a prepared checkout.
-  --snapshot <file>         Write a new private .json file.
-  --explain                 Include field attribution.
-  --markdown                Render Markdown (default). Use --json for all changes.
-  --badge <file>            Write an SVG showing each profile's budget.
-```
-
-```txt
-Usage: tare-mcp diff [options] [base-report] [head-report]
-
-Compare two tare-mcp JSON reports without inspecting MCP servers.
-
-Options:
-  --strict                           Require complete live inspections in both reports.
-  --base <path>                      Baseline JSON report from tare-mcp --json.
-  --head <path>                      Head JSON report from tare-mcp --json.
-  --json                             Output JSON diff report.
-  --explain                          Attribute changes to tools and schema fields.
-  --markdown                         Render Markdown instead of terminal text.
-  --max-token-increase-percent <n>   Fail if percentage growth exceeds this value.
-  --max-token-increase <tokens>      Fail if token increase exceeds this value.
-  --max-tool-increase <tools>        Fail if tool count increase exceeds this value.
-  --max-server-increase <servers>    Fail if server count increase exceeds this value.
-  --max-overlap-increase <clusters>  Fail if new overlap cluster count exceeds this value.
-  --tokenizer <name>                 Tokenizer for --max-token-increase: claude or openai. Default: claude.
-```
-
-```txt
-Usage: tare-mcp hook [options]
-
-Emit MCP tool surface telemetry to an OTLP endpoint.
-Register as a Claude Code Stop hook in ~/.claude/settings.json.
-Requires OTEL_EXPORTER_OTLP_ENDPOINT to be set.
-
-Env vars:
-  OTEL_EXPORTER_OTLP_ENDPOINT  Base OTLP URL (required)
-  OTEL_EXPORTER_OTLP_HEADERS   Auth headers: key=value,key=value
-  OTEL_SERVICE_NAME            Resource service name (default: claude-code)
-  TARE_HOOK_BUDGET             Token budget for budget_exceeded check
-```
+It warms up once, alternates execution order across nine pairs, verifies matching summaries and reports median wall time including Node startup and JSON output. Measure server startup and CI setup separately. Smaller definitions alone cannot predict total task cost. Include discovery, tool calls, results, retries and answer quality in an agent evaluation.
 
 ## Roadmap
 
-Completed:
+- Find instructions repeated in tool and parameter descriptions. Estimate the savings from removing a copy and test whether the shorter version still works.
+- Compare tokens per successful task across profiles, including retries.
 
-- [x] PR diff/regression mode for JSON reports (`tare-mcp diff`)
-- [x] Threshold flags for token, tool, server, and overlap growth
-- [x] Programmatic API for running agents through `measureTools()`
-- [x] Programmatic JSON reports compatible with `tare-mcp diff`
-- [x] Claude Code hook (`tare-mcp hook`) for OTLP telemetry on session end
-- [x] Per-tool token breakdowns with `tare-mcp explain`
-- [x] Ranked optimization suggestions in the CLI, Node.js and GitHub Action
-- [x] Standard and code mode comparisons with independent read-only variants in the CLI, Node.js and GitHub Action
-- [x] Strict CI checks, GitHub Action and SVG token budget badges
-- [x] Cached Claude connector and plugin MCP config discovery
-- [x] Per-profile budgets, growth limits, snapshots and badges in `tare.config.json`
-- [x] Field-level diffs with Markdown and an optional PR comment
-
-Next
-
-- [ ] Flag duplicated tool and parameter guidance, estimate savings and evaluate task success after edits
-- [ ] Compare total tokens per successful task, including discovery, code, results and retries
-
-Later
-
-- [ ] Better SSE fallback
-- [ ] Improved Claude local token estimator
-- [ ] Opt-in API-backed token counting improvements
-- [ ] HTML reports
-- [ ] MCP profile generator
-- [ ] `tare-mcp --fix` to generate lean MCP profiles
-
-Dashboards, profile generation, and auto-fix are intentionally out of scope for now.
+Longer-term ideas include better SSE fallback, more accurate local and API counts for Claude, HTML reports, profile generation and `tare-mcp --fix`.
 
 ## License
 
-MIT
+[MIT](https://github.com/nishantmodak/tare-mcp/blob/main/LICENSE)
