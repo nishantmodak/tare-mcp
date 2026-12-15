@@ -151,6 +151,8 @@ async function analyze(
     0
   );
   const report: TareReport = {
+    schemaVersion: 1,
+    provenance: tokenEstimator.provenance,
     version: VERSION,
     generatedAt: new Date().toISOString(),
     summary: {

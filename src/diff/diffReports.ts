@@ -12,12 +12,14 @@ import type {
   TokenDelta,
   ValueDelta
 } from "./diffTypes.js";
+import { compatibleCounts, costChanges } from "./costChanges.js";
 import { VERSION } from "../version.js";
 
 export type DiffReportsOptions = {
   basePath: string;
   headPath: string;
   generatedAt?: string;
+  explain?: boolean;
   tokenizer?: DiffTokenizer;
 };
 
@@ -39,6 +41,9 @@ export function diffReports(
   const headClusters = buildClusterMap(headReport);
 
   const report: TareDiffReport = {
+    schemaVersion: 1,
+    tokenizer,
+    ...(options.explain ? { changes: costChanges(baseReport, headReport, tokenizer, true) } : {}),
     version: VERSION,
     generatedAt: options.generatedAt ?? new Date().toISOString(),
     base: {
@@ -71,6 +76,17 @@ export function diffReports(
     warnings: buildWarnings(baseReport, headReport)
   };
 
+  if (!compatibleCounts(baseReport, headReport, tokenizer))
+    report.warnings.push("Different token counting methods.");
+  if (
+    options.explain &&
+    [baseReport, headReport].some((r) =>
+      r.servers.some((s) => s.tools.some((t) => !t.breakdown?.sections))
+    )
+  )
+    report.warnings.push(
+      "Partial attribution. Regenerate both reports with explain for nested field costs."
+    );
   report.recommendations = buildDiffRecommendations(report, tokenizer);
   return report;
 }

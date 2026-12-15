@@ -1,3 +1,7 @@
+export { checkProfiles, type CheckResult } from "./check.js";
+export { renderCheck, renderDiffMarkdown, renderProfileBadge } from "./reporters/markdown.js";
+export { configSchema, type TareConfig } from "./config.js";
+export { costChanges } from "./diff/costChanges.js";
 export { VERSION } from "./version.js";
 
 export type {

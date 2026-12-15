@@ -67,6 +67,17 @@ export class TokenEstimator {
 
   constructor(private readonly options: CountTokensOptions) {}
 
+  get provenance() {
+    const { claudeTokenizerMode, anthropicModel } = this.options;
+    return {
+      claude:
+        claudeTokenizerMode === "api"
+          ? `api:${anthropicModel ?? "claude-sonnet-4-6"}`
+          : "local-cl100k-1.1-v1",
+      openaiCl100k: "cl100k_base-v1"
+    };
+  }
+
   async count(text: string): Promise<DualTokenEstimate> {
     const openaiCl100k = await this.cache.getOrSet("openai-cl100k", text, () =>
       this.openAiCounter.count(text)

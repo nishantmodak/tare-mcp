@@ -18,6 +18,7 @@ const BreakdownSchema = z.object({
     metadata: TokenTotalsSchema,
     overhead: TokenTotalsSchema
   }),
+  sections: z.array(z.object({ path: z.string(), estimatedTokens: TokenTotalsSchema })).optional(),
   schemaContributors: z.array(z.object({ path: z.string(), estimatedTokens: TokenTotalsSchema }))
 });
 
@@ -50,6 +51,17 @@ const OverlapClusterSchema = z
 
 export const TareReportSchema: z.ZodType<TareReport> = z
   .object({
+    schemaVersion: z.literal(1).optional(),
+    provenance: z
+      .object({
+        claude: z.string().min(1),
+        openaiCl100k: z.string().min(1),
+        revision: z
+          .string()
+          .regex(/^[0-9a-f]{40,64}$/)
+          .optional()
+      })
+      .optional(),
     version: z.string(),
     generatedAt: z.string(),
     summary: z
@@ -130,6 +142,7 @@ export const TareReportSchema: z.ZodType<TareReport> = z
         budgetExceeded: z.boolean().optional(),
         strictFailures: z.array(z.string()).optional(),
         budgetTokens: z.number().optional(),
+        headroom: z.number().optional(),
         budgetTokenizer: z.enum(["claude", "openai"]).optional()
       })
       .passthrough()

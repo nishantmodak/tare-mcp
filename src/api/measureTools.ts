@@ -40,6 +40,7 @@ export async function measureTools(
 
   if (normalizedOptions.budget !== undefined) {
     report.metadata.budgetTokens = normalizedOptions.budget;
+    report.metadata.headroom = normalizedOptions.budget - report.summary.estimatedTokens.claude;
     report.metadata.budgetTokenizer = "claude";
     report.metadata.budgetExceeded =
       report.summary.estimatedTokens.claude > normalizedOptions.budget;

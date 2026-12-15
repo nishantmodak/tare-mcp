@@ -1,8 +1,9 @@
-import { encode } from "gpt-tokenizer/encoding/cl100k_base";
+let encoding: Promise<typeof import("gpt-tokenizer/encoding/cl100k_base")> | undefined;
 import type { TokenCounter, TokenEstimate } from "./types.js";
 
 export class OpenAICl100kCounter implements TokenCounter {
   async count(text: string): Promise<TokenEstimate> {
+    const { encode } = await (encoding ??= import("gpt-tokenizer/encoding/cl100k_base"));
     try {
       return {
         tokenizer: "openai-cl100k",

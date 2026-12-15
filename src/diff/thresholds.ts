@@ -16,6 +16,19 @@ export function evaluateDiffThresholds(
         : report.summary.estimatedTokens.delta.claude
   });
 
+  if (options.maxTokenIncreasePercent !== undefined) {
+    const key = options.tokenizer === "openai" ? "openaiCl100k" : "claude";
+    const before = report.summary.estimatedTokens.base[key];
+    const delta = report.summary.estimatedTokens.delta[key];
+    if (before === 0 && delta > 0)
+      throw new Error("Percentage growth requires a positive baseline.");
+    addThreshold(results, {
+      flag: "--max-token-increase-percent",
+      tokenizer: options.tokenizer,
+      allowed: options.maxTokenIncreasePercent,
+      actual: before ? (delta * 100) / before : 0
+    });
+  }
   addThreshold(results, {
     flag: "--max-tool-increase",
     allowed: options.maxToolIncrease,

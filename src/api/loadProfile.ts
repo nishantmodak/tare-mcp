@@ -1,4 +1,3 @@
-import { ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { TareReportSchema } from "../diff/loadReport.js";
 import { readUtf8 } from "../utils/fs.js";
 import { measureTools } from "./measureTools.js";
@@ -13,6 +12,7 @@ export async function loadProfile(path: string, label = path) {
   const report = TareReportSchema.safeParse(value);
   if (report.success) return report.data;
   // Use the exact same protocol validation and field normalization as Client.listTools().
+  const { ListToolsResultSchema } = await import("@modelcontextprotocol/sdk/types.js");
   const catalog = ListToolsResultSchema.safeParse(value);
   if (!catalog.success || catalog.data.tools.some((tool) => !tool.name.trim())) {
     throw new Error(
