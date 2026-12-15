@@ -1,3 +1,4 @@
+import { parseConfigFile, type ParsedConfig } from "./discovery/parseConfig.js";
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile, realpath } from "node:fs/promises";
 import { z } from "zod";
@@ -11,8 +12,8 @@ import type { TareReport } from "./analysis/types.js";
 import { configSchema, loadConfig, profileFiles, projectFile, type TareConfig } from "./config.js";
 import { TareReportSchema } from "./diff/loadReport.js";
 import { compatibleCounts, costChanges } from "./diff/costChanges.js";
-import { diffReports } from "./diff/diffReports.js";
-import { evaluateDiffThresholds } from "./diff/thresholds.js";
+import { diffSummary } from "./diff/diffReports.js";
+import { evaluateGrowthThresholds } from "./diff/thresholds.js";
 import type { DiffTokenizer, ThresholdResult } from "./diff/diffTypes.js";
 import { renderCheck, renderProfileBadge } from "./reporters/markdown.js";
 import { writeSvg } from "./reporters/budgetBadge.js";
@@ -29,9 +30,10 @@ const snapshotSchema = z.strictObject({
   })
 });
 
-function revision() {
+function revision(cwd: string) {
   try {
     const value = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
+      cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"]
     }).trim();
@@ -42,14 +44,17 @@ function revision() {
   return undefined;
 }
 
+function assertProfileSet(config: TareConfig, reports: Reports) {
+  if (profiles.some((p) => !!config.profiles[p] !== !!reports[p]))
+    throw new Error("Profile set differs from the configured policy.");
+}
+
 export function checkProfiles(config: TareConfig, head: Reports, base?: Reports, explain = false) {
   config = configSchema.parse(config);
   const tokenizer = config.tokenizer ?? "claude";
   const requested = profiles.filter((p) => config.profiles[p]);
-  for (const p of profiles) {
-    if (!!config.profiles[p] !== !!head[p] || (base && !!base[p] !== !!head[p]))
-      throw new Error("Profile set differs from the configured policy.");
-  }
+  assertProfileSet(config, head);
+  if (base) assertProfileSet(config, base);
   const budgets: Partial<Record<Profile, number>> = {};
   for (const p of requested) {
     const value = config.profiles[p]?.budget ?? config.budget;
@@ -90,8 +95,7 @@ export function checkProfiles(config: TareConfig, head: Reports, base?: Reports,
       reason || baseTokens === null || row.tokens === null ? null : row.tokens - baseTokens;
     let thresholds: ThresholdResult[] = [];
     if (prior && !reason && Object.keys(limits).length) {
-      const diff = diffReports(prior, current, { basePath: "base", headPath: "head", tokenizer });
-      thresholds = evaluateDiffThresholds(diff, { ...limits, tokenizer });
+      thresholds = evaluateGrowthThresholds(diffSummary(prior, current), { ...limits, tokenizer });
     }
     const changes = prior && !reason ? costChanges(prior, current, tokenizer, explain) : [];
     return {
@@ -136,38 +140,40 @@ type CheckOptions = {
   timeout: number;
   tokenizer?: DiffTokenizer;
 };
-type Inspect = (file: string, tokenizer: DiffTokenizer) => Promise<TareReport>;
+type Inspect = (config: ParsedConfig, tokenizer: DiffTokenizer, cwd: string) => Promise<TareReport>;
 
-async function collect(
-  files: ProfileInputs<string>,
-  directory: string,
-  tokenizer: DiffTokenizer,
-  inspect?: Inspect
-) {
-  const saved = process.cwd();
-  const reports: Partial<Reports> = {};
-  try {
-    process.chdir(directory);
-    const sha = inspect ? revision() : undefined;
-    for (const profile of profiles) {
-      const file = files[profile];
-      if (!file) continue;
-      if (inspect) {
-        const report = await inspect(file, tokenizer);
-        if (report.provenance && sha) report.provenance.revision = sha;
-        reports[profile] = report;
-      } else {
-        try {
-          reports[profile] = TareReportSchema.parse(JSON.parse(await readFile(file, "utf8")));
-        } catch {
-          throw new Error(`Invalid ${profile} report. Use --live only with trusted MCP configs.`);
-        }
+// Read all profile inputs once before either checkout can start a server.
+async function prepare(config: TareConfig, directory: string, inspect?: Inspect) {
+  const files = await profileFiles(config, directory);
+  const saved: Partial<Reports> = {};
+  const live = new Map<Profile, ParsedConfig>();
+  for (const profile of profiles) {
+    const file = files[profile];
+    if (!file) continue;
+    if (inspect) {
+      const parsed = await parseConfigFile(file);
+      if (parsed.warnings.length || !parsed.servers.some((s) => !s.disabled))
+        throw new Error(`Invalid ${profile} MCP config. Check the server definitions.`);
+      live.set(profile, parsed);
+    } else {
+      try {
+        saved[profile] = TareReportSchema.parse(JSON.parse(await readFile(file, "utf8")));
+      } catch {
+        throw new Error(`Invalid ${profile} report. Use --live only with trusted MCP configs.`);
       }
     }
-  } finally {
-    process.chdir(saved);
   }
-  return reports as Reports;
+  return async () => {
+    if (!inspect) return saved as Reports;
+    const reports: Partial<Reports> = {};
+    const sha = revision(directory);
+    for (const [profile, parsed] of live) {
+      const report = await inspect(parsed, config.tokenizer ?? "claude", directory);
+      if (report.provenance && sha) report.provenance.revision = sha;
+      reports[profile] = report;
+    }
+    return reports as Reports;
+  };
 }
 
 export async function runCheck(opts: CheckOptions, inspect: Inspect) {
@@ -193,9 +199,8 @@ export async function runCheck(opts: CheckOptions, inspect: Inspect) {
   )
     throw new Error("Regression limits require a baseline.");
   const root = await realpath(".");
-  const files = await profileFiles(config, root);
-  const tokenizer = config.tokenizer ?? "claude";
   const live = opts.live ? inspect : undefined;
+  const readHead = await prepare(config, root, live);
   let base: Reports | undefined;
   if (opts.baseline) {
     try {
@@ -204,11 +209,14 @@ export async function runCheck(opts: CheckOptions, inspect: Inspect) {
     } catch {
       throw new Error("Invalid baseline snapshot. Generate it with check --snapshot.");
     }
+    assertProfileSet(config, base);
   } else if (opts.baseDirectory) {
-    const baseFiles = await profileFiles(config, opts.baseDirectory);
-    base = await collect(baseFiles, opts.baseDirectory, tokenizer, live);
+    const directory = await realpath(opts.baseDirectory);
+    if (directory === root) throw new Error("Use a separate checkout for --base-directory.");
+    const readBase = await prepare(config, directory, live);
+    base = await readBase();
   }
-  const head = await collect(files, root, tokenizer, live);
+  const head = await readHead();
   const snapshotOnly = !base && !!opts.snapshot;
   if (snapshotOnly) {
     delete config.regression;

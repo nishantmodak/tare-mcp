@@ -86,3 +86,34 @@ it("never writes for forks, Dependabot, stale or closed PRs, empty outputs or ma
     });
   }
 });
+
+it("explains a failed growth limit and never clears a failing check as a revert", async () => {
+  const writes = [];
+  const api = async (method, path, body) => {
+    if (method === "GET")
+      return path.startsWith("pulls/")
+        ? pr
+        : [{ id: 1, user: { login: "github-actions[bot]" }, body: "<!-- tare-mcp:pr-cost:v1 -->" }];
+    writes.push(body);
+  };
+  const input = JSON.parse(data(100));
+  const row = input.profiles[0];
+  const run = () => publish(pr, repo, "author", JSON.stringify(input), api);
+  row.base = row.tokens = 535;
+  row.budget = 500;
+  await expect(run()).rejects.toThrow("Inconsistent");
+  row.failed = true;
+  await run();
+  expect(writes[0]).toContain("Failed");
+  expect(writes[0]).not.toContain("No remaining");
+  expect(writes[0]).toContain("535 | 535 | 0 (0%) | 500 | -35");
+  row.base = 100;
+  row.budget = 105;
+  row.tokens = 101;
+  row.failures = [{ flag: "--max-token-increase-percent", actual: 1, allowed: 0.9 }];
+  await run();
+  expect(writes[1]).toContain("token growth (%) · 1 exceeds 0.9");
+  row.failures[0].flag = "untrusted";
+  await expect(run()).rejects.toThrow("Invalid growth");
+  expect(writes).toHaveLength(2);
+});

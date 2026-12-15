@@ -178,6 +178,8 @@ it("writes a private snapshot, replays a saved profile, and blocks a regression"
     await save("report.json", baseReport());
     const check = (...args: string[]) => runCli(["check", "--json", ...args], dir.path);
     expect((await check()).stderr).toContain("require a baseline");
+    expect((await check("--base-directory", ".")).stderr).toContain("separate checkout");
+    expect((await check("--baseline=")).code).toBe(1);
     const first = await check("--snapshot", "snapshot.json");
     expect(first.code).toBe(0);
     expect(JSON.parse(first.stdout).warnings.join(" ")).toContain("not evaluated");

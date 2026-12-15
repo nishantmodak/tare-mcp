@@ -18,7 +18,15 @@ const BreakdownSchema = z.object({
     metadata: TokenTotalsSchema,
     overhead: TokenTotalsSchema
   }),
-  sections: z.array(z.object({ path: z.string(), estimatedTokens: TokenTotalsSchema })).optional(),
+  sections: z
+    .array(
+      z.object({
+        path: z.string(),
+        estimatedTokens: TokenTotalsSchema,
+        localWeight: z.number().int().nonnegative().optional()
+      })
+    )
+    .optional(),
   schemaContributors: z.array(z.object({ path: z.string(), estimatedTokens: TokenTotalsSchema }))
 });
 
@@ -147,7 +155,11 @@ export const TareReportSchema: z.ZodType<TareReport> = z
       })
       .passthrough()
   })
-  .passthrough();
+  .passthrough()
+  .refine((r) => r.schemaVersion === undefined || !!r.provenance, {
+    message: "Missing counting provenance",
+    path: ["provenance"]
+  });
 
 export type LoadedTareReport = {
   path: string;

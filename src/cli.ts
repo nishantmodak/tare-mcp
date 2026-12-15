@@ -16,7 +16,7 @@ import { analyzeServers, measureProfile, type ProfileCache } from "./analysis/an
 import type { TareReport } from "./analysis/types.js";
 import { discoverConfigs, discoverProjectConfigs } from "./discovery/discoverConfigs.js";
 import { discoverSessionServers, mergeSessionServers } from "./discovery/discoverSessionServers.js";
-import { parseConfigFile } from "./discovery/parseConfig.js";
+import { parseConfigFile, type ParsedConfig } from "./discovery/parseConfig.js";
 import { buildDiffRecommendations, diffReports } from "./diff/diffReports.js";
 import { loadReport, ReportLoadError } from "./diff/loadReport.js";
 import { evaluateDiffThresholds, hasThresholdFailure } from "./diff/thresholds.js";
@@ -124,7 +124,8 @@ function printInspectionWarning(server: string, inspected: InspectedServer): voi
 async function inspectServer(
   server: NormalizedServer,
   options: CliOptions,
-  quiet: boolean
+  quiet: boolean,
+  cwd?: string
 ): Promise<InspectedServer> {
   if (options.noExec) {
     return createStaticInspection(server);
@@ -133,7 +134,7 @@ async function inspectServer(
   let inspected: InspectedServer;
   if (server.transport === "stdio") {
     if (!quiet) status(`Inspecting ${server.name} via stdio...`);
-    inspected = await inspectStdioServer(server, { timeoutMs: options.timeout });
+    inspected = await inspectStdioServer(server, { timeoutMs: options.timeout, cwd });
   } else if (server.transport === "streamable-http" || server.transport === "http") {
     if (!quiet) status(`Inspecting ${server.name} via streamable-http...`);
     inspected = await inspectStreamableHttpServer(server, { timeoutMs: options.timeout });
@@ -149,15 +150,20 @@ async function inspectServer(
 }
 
 async function inspectConfigs(
-  discovered: { paths: string[]; warnings: string[] },
+  discovered: { paths: string[]; warnings: string[] } | { config: ParsedConfig; cwd: string },
   options: CliOptions,
   mode: "analyze" | "explain" | "compare" | "compareExplain",
   cache?: ProfileCache
 ): Promise<TareReport> {
-  const parsedConfigs = await Promise.all(
-    discovered.paths.map((configPath) => parseConfigFile(configPath))
-  );
-  const warnings = [...discovered.warnings, ...parsedConfigs.flatMap((config) => config.warnings)];
+  const parsedConfigs =
+    "config" in discovered
+      ? [discovered.config]
+      : await Promise.all(discovered.paths.map(parseConfigFile));
+  const warnings = [
+    ...("warnings" in discovered ? discovered.warnings : []),
+    ...parsedConfigs.flatMap((config) => config.warnings)
+  ];
+  const cwd = "cwd" in discovered ? discovered.cwd : undefined;
   const servers = parsedConfigs
     .flatMap((config) => config.servers)
     .filter((server) => !server.disabled);
@@ -173,7 +179,7 @@ async function inspectConfigs(
     // Keep server names and headers out of machine-readable comparison logs.
     const quiet = comparing && options.json;
     for (const server of servers) {
-      inspectedServers.push(await inspectServer(server, options, quiet));
+      inspectedServers.push(await inspectServer(server, options, quiet, cwd));
     }
   }
 
@@ -202,7 +208,7 @@ async function inspectConfigs(
     {
       explain: mode === "explain" || mode === "compareExplain",
       tokenizer: options.tokenizer,
-      configFiles: discovered.paths.length,
+      configFiles: parsedConfigs.length,
       staticOnly: options.noExec,
       warnings
     },
@@ -216,7 +222,7 @@ async function inspectConfigs(
 
 function profileFile(value: string, previous?: string): string {
   if (previous !== undefined || !value.trim()) {
-    throw new UsageError("Supply exactly one non-empty file path per profile.");
+    throw new UsageError("Supply exactly one non-empty file or directory path per option.");
   }
   return value;
 }
@@ -471,9 +477,13 @@ export function createProgram(): Command {
     )
     .option("--live", "Launch trusted MCP configs. Default: read saved reports.")
     .option("--explain", "Include field changes and save complete attribution.")
-    .option("--baseline <file>", "Compare to a saved profile snapshot.")
-    .option("--base-directory <dir>", "Inspect the same paths under a second checkout.")
-    .option("--snapshot <file>", "Save a private JSON snapshot to a new file.")
+    .option("--baseline <file>", "Compare to a saved profile snapshot.", profileFile)
+    .option(
+      "--base-directory <dir>",
+      "Inspect the same paths under a second checkout.",
+      profileFile
+    )
+    .option("--snapshot <file>", "Save a private JSON snapshot to a new file.", profileFile)
     .option("--markdown", "Write the Markdown summary (default).")
     .addHelpText(
       "after",
@@ -489,13 +499,15 @@ export function createProgram(): Command {
       const tokenizer =
         program.getOptionValueSource("tokenizer") === "cli" ? options.tokenizer : undefined;
       const cache: ProfileCache = new Map();
-      process.exitCode = await runCheck({ ...options, ...flags, tokenizer }, (file, tokenizer) =>
-        inspectConfigs(
-          { paths: [file], warnings: [] },
-          { ...options, strict: true, json: true, tokenizer },
-          flags.explain ? "compareExplain" : "compare",
-          cache
-        )
+      process.exitCode = await runCheck(
+        { ...options, ...flags, tokenizer },
+        (config, tokenizer, cwd) =>
+          inspectConfigs(
+            { config, cwd },
+            { ...options, strict: true, json: true, tokenizer },
+            flags.explain ? "compareExplain" : "compare",
+            cache
+          )
       );
     });
 

@@ -50,6 +50,7 @@ describe("TokenEstimator", () => {
     await estimator.count("first");
     await estimator.count("second");
     expect(warnings).toEqual(["fallback"]);
+    expect(estimator.provenance.openaiCl100k).toContain("fallback");
   });
 
   it("rejects invalid API counts instead of reporting zero or negative costs", async () => {
@@ -62,6 +63,7 @@ describe("TokenEstimator", () => {
     });
     expect((await estimator.count("tool")).claude.tokens).toBeGreaterThan(0);
     expect(warnings).toHaveLength(1);
+    expect(estimator.provenance.claude).toMatch(/^local-/);
   });
 
   it("does not call Anthropic API by default", async () => {
@@ -158,5 +160,6 @@ describe("TokenEstimator", () => {
     expect(second.claude).toMatchObject({ tokenizer: "claude-api", tokens: 999 });
     expect(third.claude).toMatchObject({ tokenizer: "claude-api", tokens: 999 });
     expect(fetch).toHaveBeenCalledTimes(3);
+    expect(estimator.provenance.claude).toMatch(/^mixed:api:/);
   });
 });

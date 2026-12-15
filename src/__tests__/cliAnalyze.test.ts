@@ -66,6 +66,81 @@ describe("tare-mcp analyze CLI", () => {
     }
   );
 
+  it("validates both checkouts before starting a configured MCP server", async () => {
+    const dir = await tempDir();
+    try {
+      const marker = path.join(dir.path, "started");
+      const valid = JSON.stringify({
+        mcpServers: { live: { ...live, env: { FAKE_MCP_PID_FILE: marker } } }
+      });
+      await mkdir(path.join(dir.path, "base"));
+      await writeFile(
+        path.join(dir.path, "tare.config.json"),
+        JSON.stringify({
+          profiles: { standard: { config: "a.json" }, readOnly: { config: "b.json" } }
+        })
+      );
+      for (const file of ["a.json", "base/a.json", "b.json", "base/b.json"])
+        await writeFile(path.join(dir.path, file), valid);
+      for (const file of ["b.json", "base/b.json"]) {
+        await writeFile(path.join(dir.path, file), "{");
+        const result = await runCli(["check", "--live", "--base-directory", "base"], dir.path);
+        expect(result.code).toBe(1);
+        expect(result.stderr).toContain("Invalid readOnly MCP config");
+        expect(await readMaybe(marker)).toBeUndefined();
+        await writeFile(path.join(dir.path, file), valid);
+      }
+    } finally {
+      await dir.cleanup();
+    }
+  });
+
+  it("highlights the real one-word edit across two live checkouts", async () => {
+    const home = await tempDir();
+    try {
+      const base = path.join(home.path, "base");
+      await mkdir(base);
+      for (const cwd of [home.path, base]) {
+        await symlink(fixturePath("elevenFields.mjs"), path.join(cwd, "server.mjs"));
+        await writeConfig(cwd, { demo: { command: "node", args: ["server.mjs"] } });
+        await writeFile(path.join(cwd, "suffix.txt"), cwd === base ? "" : " today");
+      }
+      await writeFile(
+        path.join(home.path, "tare.config.json"),
+        JSON.stringify({
+          profiles: { standard: { config: ".mcp.json", regression: { maxTokenIncrease: 0 } } }
+        })
+      );
+      const args = ["check", "--live", "--explain", "--base-directory", "base"];
+      const result = await runCli([...args, "--json"], home.path);
+      expect(result.code).toBe(1);
+      const [row] = JSON.parse(result.stdout).profiles;
+      expect(row).toMatchObject({ baseTokens: 437, tokens: 438, revisionDelta: 1 });
+      expect(row.changes).toEqual([
+        expect.objectContaining({ path: "/inputSchema/properties/field9/description", delta: 1 })
+      ]);
+      const markdown = await runCli(args, home.path);
+      expect(markdown.stdout).toContain("/inputSchema/properties/field9/description");
+      expect(markdown.stdout).not.toContain("/type");
+    } finally {
+      await home.cleanup();
+    }
+  }, 15000);
+
+  it("records local provenance on disabled API counts while strict checks still fail", async () => {
+    const dir = path.resolve(import.meta.dirname, "../../examples/live-stdio");
+    const result = await runCli(["--strict", "--json", "--claude-tokenizer", "api"], dir, {
+      TARE_DISABLE_ANTHROPIC_TOKEN_API: "1",
+      TARE_CLAUDE_TOKENIZER: "api",
+      ANTHROPIC_API_KEY: ""
+    });
+    expect(result.code).toBe(1);
+    const report = JSON.parse(result.stdout);
+    expect(report.summary.estimatedTokens.claude).toBe(339);
+    expect(report.provenance.claude).toMatch(/^local-/);
+    expect(report.warnings.join(" ")).toContain("TARE_DISABLE_ANTHROPIC_TOKEN_API");
+  });
+
   it("preflights all project files before strict inspection starts a process", async () => {
     const home = await tempDir();
     try {
@@ -336,7 +411,11 @@ async function writeConfig(home: string, mcpServers: Record<string, unknown>) {
   await writeFile(path.join(home, ".mcp.json"), JSON.stringify({ mcpServers }));
 }
 
-function runCli(args: string[], home: string): Promise<CliResult> {
+function runCli(
+  args: string[],
+  home: string,
+  overrides: NodeJS.ProcessEnv = {}
+): Promise<CliResult> {
   const cliPath = path.join(import.meta.dirname, "..", "cli.ts");
 
   const child = spawn(
@@ -344,7 +423,7 @@ function runCli(args: string[], home: string): Promise<CliResult> {
     ["--import", import.meta.resolve("tsx"), cliPath, ...args],
     {
       cwd: home,
-      env: { ...process.env, HOME: home, NO_COLOR: "1" },
+      env: { ...process.env, HOME: home, NO_COLOR: "1", ...overrides },
       stdio: ["ignore", "pipe", "pipe"]
     }
   );

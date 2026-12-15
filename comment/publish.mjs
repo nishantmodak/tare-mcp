@@ -7,6 +7,12 @@ const labels = new Map([
   ["codeMode", "Code mode"],
   ["codeModeReadOnly", "Code mode + read-only"]
 ]);
+const growth = new Map([
+  ["--max-token-increase", "token growth"],
+  ["--max-token-increase-percent", "token growth (%)"],
+  ["--max-tool-increase", "new tools (net)"],
+  ["--max-server-increase", "new servers (net)"]
+]);
 const fmt = (n) => n.toLocaleString("en-US");
 function count(n) {
   if (!Number.isSafeInteger(n) || n < 0) throw new Error("Invalid count");
@@ -42,7 +48,25 @@ function render(raw) {
     const delta = count(p.tokens) - count(p.base);
     const percent = p.base ? ` (${signed(Math.round((delta * 1000) / p.base) / 10)}%)` : "";
     const budget = p.budget === undefined ? undefined : count(p.budget);
-    changed ||= delta !== 0 || p.changes.length > 0;
+    const failures = p.failures === undefined ? [] : p.failures;
+    if (
+      !Array.isArray(failures) ||
+      failures.length > growth.size ||
+      p.failed !== ((budget !== undefined && p.tokens > budget) || failures.length > 0)
+    )
+      throw new Error("Inconsistent check status");
+    for (const { flag, actual, allowed } of failures) {
+      if (
+        !growth.has(flag) ||
+        !Number.isFinite(actual) ||
+        !Number.isFinite(allowed) ||
+        allowed < 0 ||
+        actual <= allowed
+      )
+        throw new Error("Invalid growth limit");
+      details.push("", `**${label}** · ${growth.get(flag)} · ${actual} exceeds ${allowed}`);
+    }
+    changed ||= p.failed || delta !== 0 || p.changes.length > 0;
     lines.push(
       `| ${label} | ${fmt(count(p.tools))} | ${fmt(p.base)} | ${fmt(p.tokens)} | ${signed(delta)}${percent} | ${budget === undefined ? "—" : fmt(budget)} | ${budget === undefined ? "—" : fmt(budget - p.tokens)} | ${p.failed ? "Failed" : "Passed"} |`
     );
@@ -81,7 +105,7 @@ export async function publish(pr, repo, actor, raw, request) {
   for (let page = 1; !previous; page++) {
     const comments = await request("GET", `${path}?per_page=100&page=${page}`);
     previous = comments.find(
-      (c) => c.user.login === "github-actions[bot]" && c.body?.startsWith(marker)
+      (c) => c.user?.login === "github-actions[bot]" && c.body?.startsWith(marker)
     );
     if (comments.length < 100) break;
   }

@@ -421,7 +421,7 @@ node ../../dist/cli.js check --live --explain --snapshot before.json
 node ../../dist/cli.js check --live --explain --baseline before.json --badge profiles.svg
 ```
 
-The first command records a baseline. The second shows the five largest changes for each profile. Use `--json` for all changes. A snapshot contains full reports, which can include descriptions, command arguments and local paths. Use a new private `.json` file each time and keep it out of source control.
+The first command records a baseline. The second highlights up to five changes per profile, with field changes ahead of allocation adjustments. Use `--json` for all changes. A snapshot contains full reports, which can include descriptions, command arguments and local paths. Use a new private `.json` file each time and keep it out of source control.
 
 ### Set limits in tare.config.json
 
@@ -449,7 +449,7 @@ Start with the [example policy](https://github.com/nishantmodak/tare-mcp/blob/v0
 - `standard` is required. Other profiles are optional. A profile inherits the shared budget and overrides individual regression limits. In the example, read-only Code Mode must stay within 300 tokens, 10 added tokens and 5% growth. Equality passes. Tare checks the unrounded percentage.
 - `maxToolIncrease` and `maxServerIncrease` also work in `regression`. Limits must be nonnegative. Only the percentage accepts decimals. Unknown keys fail validation. `--tokenizer openai` overrides the policy to use cl100k.
 - Paths resolve from the working directory, including when you pass `--config path/to/policy.json`. Profile files and baseline snapshots must resolve inside that directory. By default each profile file is a complete saved live inspection report. Add `--live` only for trusted MCP configs. Each profile must cover the same server names and transports, and every server must return tools without warnings.
-- A budget applies to the current total. A growth limit needs `--baseline before.json` or `--base-directory ../base-checkout`. For initial capture, `--snapshot` alone checks absolute budgets and warns that it skipped growth limits. Snapshots must have the same profile set. A second checkout uses the current policy with the same relative paths.
+- A budget applies to the current total. A growth limit needs `--baseline before.json` or `--base-directory ../base-checkout`. For initial capture, `--snapshot` alone checks absolute budgets and warns that it skipped growth limits. Snapshots must have the same profile set. Use a separate directory for the base checkout. Tare applies the current policy to both checkouts and parses all profile files before running any server. Each stdio command runs from its own checkout. An absolute executable path or a shared hosted endpoint may still point both revisions at the same server.
 - `revisionDelta` compares a profile to its own baseline. `delta` compares it to standard on the current revision. `headroom` is the budget minus the current total. Incomplete measurements and known counting-method mismatches fail the check. Negative headroom means over budget. The SVG shows absolute budgets and requires one for each profile.
 
 ### Publish one comment per pull request
@@ -506,7 +506,7 @@ Pin both Actions to the same reviewed commit for production. The measurement job
 
 Protect the policy and workflow files with code review so a PR cannot silently raise its own limits. The second job needs no checkout. It uses only bounded counts, sanitized identifiers and paths from the first job. These names can still be sensitive. Omit `comment` and the entire `publish` job to keep results in the job summary. Never execute pull request code with a write token or use `pull_request_target` to run live checks.
 
-The publisher updates its existing bot comment, including on budget failures. It skips identical updates and stays quiet on unchanged PRs. A revert clears the old result. Forks, Dependabot, closed PRs, outdated revisions and incomplete checks skip publishing. A permission failure leaves the measurement in the job summary. The check remains the source of truth if an earlier comment is still visible.
+The publisher updates its existing bot comment, including on budget failures. It skips identical updates and stays quiet when token costs are unchanged and all checks pass. A lower budget can fail even with zero token growth. The comment shows the failure and any exceeded growth limits. A passing revert clears the old result. Forks, Dependabot, closed PRs, outdated revisions and incomplete checks skip publishing. A permission failure leaves the measurement in the job summary. The check remains the source of truth if an earlier comment is still visible.
 
 ### Measure the review workflow
 
@@ -830,9 +830,9 @@ For example, a longer parameter description could produce this row.
 | --- | --- | ---: | ---: | ---: |
 | `notes.search_notes` | `/inputSchema/properties/query/description` | 12 | 44 | +32 |
 
-The field is a JSON Pointer in the tool definition. It does not identify a source file or line number. Estimates allocate the whole-tool total across fields, so rounding can slightly change adjacent rows. Deep schemas stop splitting at depth 32. Enum values, defaults and examples stay grouped. New and removed tools appear as whole tools. Server overhead has its own `/serverMetadata` row. Use `--json` to preserve full paths and unsanitized identifiers in `changes[]`.
+The field is a JSON Pointer in the tool definition. It does not identify a source file or line number. Tare uses local token weights to allocate each whole-tool estimate across fields. If a field’s weight stays the same but its allocated share moves, Tare groups that movement into an `allocation` row after the changed fields. This keeps the totals consistent without pointing at untouched fields. Equal-weight text edits can be invisible to a token diff. Deep schemas stop splitting at depth 32. Enum values, defaults and examples stay grouped. New and removed tools appear as whole tools. Server overhead has its own `/serverMetadata` row. Use `--json` to preserve full paths and unsanitized identifiers in `changes[]`.
 
-Version 0.8 adds `schemaVersion: 1` and counting provenance to inspection reports. Live configured checks also record the Git revision when available. Strict diffs reject known incompatible counting methods. Older reports remain readable. Without detailed `breakdown.sections` on both sides, Tare falls back to common top-level fields or whole tools and warns about partial attribution.
+Version 0.8 adds `schemaVersion: 1` and requires counting provenance on versioned inspection reports. The reported method reflects the counter used. A disabled or unavailable Claude API produces a local estimate. A run that combines API counts with local estimates is marked `mixed`. Strict checks reject fallback warnings. Live configured checks also record the Git revision when available. Strict diffs reject known incompatible counting methods. Older reports remain readable. Without detailed `breakdown.sections` on both sides, Tare falls back to common top-level fields or whole tools and warns about partial attribution.
 
 ### Compare whole reports
 

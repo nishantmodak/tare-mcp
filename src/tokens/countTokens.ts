@@ -60,6 +60,8 @@ export class TokenEstimator {
   private readonly anthropicQueue = new PromiseQueue(3);
   private anthropicFailureCount = 0;
   private anthropicRetryAt = 0;
+  private usedApi = false;
+  private usedLocal = false;
   private emittedCl100kWarning = false;
   private emittedMissingKeyWarning = false;
   private emittedDisabledWarning = false;
@@ -69,12 +71,17 @@ export class TokenEstimator {
 
   get provenance() {
     const { claudeTokenizerMode, anthropicModel } = this.options;
+    const local = this.emittedCl100kWarning ? "local-with-char-fallback" : "local-cl100k-1.1-v1";
+    const api = `api:${anthropicModel ?? "claude-sonnet-4-6"}`;
     return {
-      claude:
-        claudeTokenizerMode === "api"
-          ? `api:${anthropicModel ?? "claude-sonnet-4-6"}`
-          : "local-cl100k-1.1-v1",
-      openaiCl100k: "cl100k_base-v1"
+      claude: this.usedLocal
+        ? this.usedApi
+          ? `mixed:${api}+${local}`
+          : local
+        : claudeTokenizerMode === "api"
+          ? api
+          : local,
+      openaiCl100k: this.emittedCl100kWarning ? "cl100k-with-char-fallback" : "cl100k_base-v1"
     };
   }
 
@@ -94,6 +101,8 @@ export class TokenEstimator {
       () => this.countClaude(text, openaiCl100k)
     );
 
+    if (claude.tokenizer === "claude-api") this.usedApi = true;
+    else this.usedLocal = true;
     return { claude, openaiCl100k };
   }
 

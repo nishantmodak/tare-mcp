@@ -27,6 +27,24 @@ type ReportServer = TareReport["servers"][number];
 type ReportTool = ReportServer["tools"][number];
 type ReportOverlapCluster = TareReport["overlapClusters"][number];
 
+export function diffSummary(
+  baseReport: TareReport,
+  headReport: TareReport
+): TareDiffReport["summary"] {
+  return {
+    servers: numericDelta(baseReport.summary.servers, headReport.summary.servers),
+    tools: numericDelta(baseReport.summary.tools, headReport.summary.tools),
+    estimatedTokens: tokenDelta(
+      baseReport.summary.estimatedTokens,
+      headReport.summary.estimatedTokens
+    ),
+    overlapClusters: numericDelta(
+      baseReport.overlapClusters.length,
+      headReport.overlapClusters.length
+    )
+  };
+}
+
 export function diffReports(
   baseReport: TareReport,
   headReport: TareReport,
@@ -56,18 +74,7 @@ export function diffReports(
       reportVersion: headReport.version,
       generatedAt: headReport.generatedAt
     },
-    summary: {
-      servers: numericDelta(baseReport.summary.servers, headReport.summary.servers),
-      tools: numericDelta(baseReport.summary.tools, headReport.summary.tools),
-      estimatedTokens: tokenDelta(
-        baseReport.summary.estimatedTokens,
-        headReport.summary.estimatedTokens
-      ),
-      overlapClusters: numericDelta(
-        baseReport.overlapClusters.length,
-        headReport.overlapClusters.length
-      )
-    },
+    summary: diffSummary(baseReport, headReport),
     servers: diffServers(baseServers, headServers, tokenizer),
     tools: diffTools(baseTools, headTools, tokenizer),
     overlapClusters: diffOverlapClusters(baseClusters, headClusters),

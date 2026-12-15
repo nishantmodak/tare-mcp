@@ -176,3 +176,73 @@ it("reuses only identical measurements while still reading changed live definiti
     first.summary.estimatedTokens.claude
   );
 });
+
+it("does not attribute rounding changes to untouched schema fields", async () => {
+  const measure = async (length: number) =>
+    TareReportSchema.parse(
+      await measureTools(
+        [
+          {
+            name: "query",
+            inputSchema: {
+              type: "object",
+              properties: Object.fromEntries(
+                Array.from({ length: 30 }, (_, i) => [
+                  "k" + i,
+                  { description: "text ".repeat(i === 5 ? length : 50), type: "string" }
+                ])
+              )
+            }
+          }
+        ],
+        { explain: true }
+      )
+    );
+  const before = await measure(50);
+  for (const after of [await measure(51), await measure(75)]) {
+    for (const tokenizer of ["claude", "openai"] as const) {
+      const diff = diffReports(before, after, {
+        basePath: "a",
+        headPath: "b",
+        explain: true,
+        tokenizer
+      });
+      expect(diff.changes!.filter((c) => c.path !== "allocation").map((c) => c.path)).toEqual([
+        "/inputSchema/properties/k5/description"
+      ]);
+      expect(diff.changes!.reduce((sum, c) => sum + c.delta, 0)).toBe(
+        diff.summary.estimatedTokens.delta[tokenizer === "claude" ? "claude" : "openaiCl100k"]
+      );
+    }
+  }
+});
+
+it("requires provenance for versioned reports without breaking unversioned baselines", () => {
+  const current = catalog(2400);
+  const policy = { profiles: { standard: config.profiles.standard } };
+  expect(checkProfiles(policy, { standard: current }).passed).toBe(true);
+  current.schemaVersion = 1;
+  expect(TareReportSchema.safeParse(current).success).toBe(false);
+  expect(checkProfiles(policy, { standard: current }).passed).toBe(false);
+});
+
+it("keeps fractional thresholds distinct in Markdown and respects overrides", () => {
+  const base = { standard: catalog(2000), codeModeReadOnly: catalog(2000) };
+  const head = { standard: catalog(2100), codeModeReadOnly: catalog(2100) };
+  const policy = {
+    regression: { maxTokenIncreasePercent: 4.9999, maxTokenIncrease: 100 },
+    profiles: {
+      ...config.profiles,
+      codeModeReadOnly: {
+        ...config.profiles.codeModeReadOnly,
+        regression: { maxTokenIncreasePercent: 5 }
+      }
+    }
+  };
+  const result = checkProfiles(policy, head, base);
+  expect(result.profiles.map((p) => p.passed)).toEqual([false, true]);
+  expect(renderCheck(result)).toContain("5 exceeds 4.9999");
+  const diff = diffReports(base.standard, head.standard, { basePath: "a", headPath: "b" });
+  diff.thresholds = evaluateDiffThresholds(diff, { ...policy.regression, tokenizer: "claude" });
+  expect(renderDiffMarkdown(diff)).toContain("5 / 4.9999");
+});

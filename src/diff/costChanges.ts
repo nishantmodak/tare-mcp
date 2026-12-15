@@ -16,15 +16,16 @@ function sections(tool: Tool, key: Key, leaves: boolean) {
     ? detail.sections!
     : Object.entries(detail.fields).map(([field, estimatedTokens]) => ({
         path: "/" + field,
+        localWeight: undefined,
         estimatedTokens
       }));
-  const costs = new Map<string, number>();
+  const costs = new Map<string, { value: number; localWeight?: number }>();
   let sum = 0;
-  for (const { path, estimatedTokens } of rows) {
+  for (const { path, estimatedTokens, localWeight } of rows) {
     const value = estimatedTokens[key];
     if (!Number.isSafeInteger(value) || value < 0 || costs.has(path) || !path.startsWith("/"))
       throw new DiffInputError("Invalid field attribution.");
-    costs.set(path, value);
+    costs.set(path, { value, localWeight });
     sum += value;
   }
   if (sum !== tool.estimatedTokens[key])
@@ -71,9 +72,29 @@ export function costChanges(
       const leaves = !!(x.breakdown.sections && y.breakdown.sections);
       const l = sections(x, key, leaves),
         r = sections(y, key, leaves);
-      for (const path of new Set([...l.keys(), ...r.keys()]))
-        add(name, path, l.get(path), r.get(path));
+      // A whole-tool estimate is allocated proportionally. A change to one parameter
+      // can move rounding units between other fields with identical local weights.
+      let unchangedBase = 0,
+        unchangedHead = 0;
+      for (const path of new Set([...l.keys(), ...r.keys()])) {
+        const prev = l.get(path),
+          next = r.get(path);
+        if (
+          prev &&
+          next &&
+          prev.localWeight !== undefined &&
+          prev.localWeight === next.localWeight
+        ) {
+          unchangedBase += prev.value;
+          unchangedHead += next.value;
+        } else add(name, path, prev?.value, next?.value);
+      }
+      add(name, "allocation", unchangedBase, unchangedHead);
     }
   }
-  return rows.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  return rows.sort(
+    (a, b) =>
+      Number(a.path === "allocation") - Number(b.path === "allocation") ||
+      Math.abs(b.delta) - Math.abs(a.delta)
+  );
 }

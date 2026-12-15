@@ -19,6 +19,11 @@ if (process.env.TARE_INPUT_COMMENT === "true" && complete) {
     budget: p.budget,
     tools: p.tools,
     failed: !p.passed,
+    failures: p.thresholds.some((t) => t.exceeded)
+      ? p.thresholds
+          .filter((t) => t.exceeded)
+          .map(({ flag, actual, allowed }) => ({ flag, actual, allowed }))
+      : undefined,
     changes: p.changes.slice(0, 5).map((c) => ({
       server: safeLabel(c.server),
       tool: safeLabel(c.tool),

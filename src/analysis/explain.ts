@@ -9,7 +9,7 @@ type Field = (typeof fields)[number] | "overhead";
 
 export type ToolBreakdown = {
   fields: Record<Field, TokenTotals>;
-  sections?: Array<{ path: string; estimatedTokens: TokenTotals }>;
+  sections?: Array<{ path: string; estimatedTokens: TokenTotals; localWeight?: number }>;
   schemaContributors: Array<{ path: string; estimatedTokens: TokenTotals }>;
 };
 
@@ -117,7 +117,7 @@ async function schemaContributors(
       part.child && part.depth <= 32
         ? await schemaContributors(part.path, part.child, estimates[i], leaves, part.depth)
         : [];
-    if (!nested.length) leaves.push(item);
+    if (!nested.length) leaves.push({ ...item, localWeight: part.weight });
     if (nested.length && part.weight >= 128 && part.depth <= 10) {
       for (const row of nested) sections.push(row);
     } else sections.push(item);
@@ -133,13 +133,14 @@ export async function explainTool(
   const { tool } = payload;
   const weights = await Promise.all(fields.map((key) => fieldWeight(key, tool[key], 2)));
   const overhead = await local.count(stableStringify({ ...payload, tool: { name: tool.name } }));
-  const estimates = allocate([...weights, overhead.tokens], total);
+  weights.push(overhead.tokens);
+  const estimates = allocate(weights, total);
   const breakdown = Object.fromEntries(
     [...fields, "overhead"].map((key, i) => [key, estimates[i]])
   ) as ToolBreakdown["fields"];
   const sections: NonNullable<ToolBreakdown["sections"]> = [];
   const contributors: ToolBreakdown["schemaContributors"] = [];
-  for (const field of [...fields, "overhead"] as const) {
+  for (const [index, field] of ([...fields, "overhead"] as const).entries()) {
     if (field === "inputSchema" || field === "outputSchema") {
       const rows = await schemaContributors("/" + field, tool[field], breakdown[field], sections);
       if (rows.length) {
@@ -147,7 +148,11 @@ export async function explainTool(
         continue;
       }
     }
-    sections.push({ path: "/" + field, estimatedTokens: breakdown[field] });
+    sections.push({
+      path: "/" + field,
+      estimatedTokens: breakdown[field],
+      localWeight: weights[index]
+    });
   }
   // Rounding can reorder similarly sized sections. Rank before truncating.
   const key = tokenizer === "openai" ? "openaiCl100k" : "claude";

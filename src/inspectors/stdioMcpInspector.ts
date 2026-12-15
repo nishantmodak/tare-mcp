@@ -65,6 +65,7 @@ export async function inspectStdioServer(
   const secrets = collectSecretValues(server.env);
   const transport = new StdioClientTransport({
     command: server.command,
+    cwd: options.cwd,
     args: server.args ?? [],
     env: buildServerEnv(server),
     stderr: "pipe"

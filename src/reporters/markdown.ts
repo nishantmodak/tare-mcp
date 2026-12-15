@@ -6,6 +6,8 @@ import { displayText } from "./displayText.js";
 export const safeLabel = (s: string) => s.replace(/[^a-zA-Z0-9_./~-]/g, "_").slice(0, 150);
 const fmt = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("en-US"));
 const signed = (n: number | null | undefined) => (n == null ? "—" : (n > 0 ? "+" : "") + fmt(n));
+// Do not round an exceeded fractional limit and its actual value to the same number.
+const thresholdValue = (n: number) => (Number.isInteger(n) ? fmt(n) : String(n));
 const label = (row: CostChange) => [row.server, row.tool].filter(Boolean).join(".");
 
 export function renderCostChanges(rows: CostChange[]) {
@@ -67,7 +69,7 @@ export function renderDiffMarkdown(report: TareDiffReport) {
     `**${fmt(t.base[key])} → ${fmt(t.head[key])} (${signed(t.delta[key])})**`,
     ...report.thresholds.map(
       (r) =>
-        `- ${r.flag} · ${fmt(r.actual)} / ${fmt(r.allowed)} · ${r.exceeded ? "failed" : "passed"}`
+        `- ${r.flag} · ${thresholdValue(r.actual)} / ${thresholdValue(r.allowed)} · ${r.exceeded ? "failed" : "passed"}`
     ),
     ...report.warnings.map((w) => "- " + safeLabel(w).replaceAll("_", " ")),
     ...changeTable(changes),
@@ -101,7 +103,10 @@ export function renderCheck(report: CheckResult) {
     const label = profileLabels[row.profile];
     if (row.reason) lines.push("", `**${label}** — ${row.reason}`);
     for (const t of row.thresholds.filter((t) => t.exceeded))
-      lines.push("", `**${label}** · ${t.flag} · ${fmt(t.actual)} exceeds ${fmt(t.allowed)}`);
+      lines.push(
+        "",
+        `**${label}** · ${t.flag} · ${thresholdValue(t.actual)} exceeds ${thresholdValue(t.allowed)}`
+      );
     if (row.changes.length)
       lines.push("", `**${label}** · largest changes`, ...changeTable(row.changes.slice(0, 5)));
   }

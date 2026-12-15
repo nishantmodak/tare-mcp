@@ -358,7 +358,7 @@ function thresholdLabel(flag: string, tokenizer: DiffTokenizer): string {
 }
 
 function formatNumber(value: number): string {
-  return value.toLocaleString("en-US", { maximumFractionDigits: 5 });
+  return Number.isInteger(value) ? value.toLocaleString("en-US") : String(value);
 }
 
 function formatSignedNumber(value: number): string {
