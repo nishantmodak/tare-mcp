@@ -8,7 +8,7 @@
 
 ## CLI quickstart
 
-With Node.js 22.12 or later, run this in a project whose `.mcp.json` you trust. If you don't have one, [try Microsoft Learn](#try-microsoft-learn).
+With Node.js 22.12 or later, run this in a project whose `.mcp.json` you trust. If you don't have one, [try the MCP Budget Allocator](#try-the-mcp-budget-allocator).
 
 ```bash
 npx tare-mcp explain --strict
@@ -20,7 +20,7 @@ Tare lists the tools and shows what each one costs. `--strict` checks only this 
 
 | Section | Jump to |
 | --- | --- |
-| [Try Microsoft Learn](#try-microsoft-learn) | [Local example](#two-tool-example) · [What changed in this PR?](#what-changed-in-this-pr) |
+| [MCP Budget Allocator](#try-the-mcp-budget-allocator) | [Local example](#two-tool-example) · [What changed in this PR?](#what-changed-in-this-pr) |
 | [CLI reference](#cli-reference) | [Config discovery](#config-discovery) · [Hosted servers](#hosted-mcp-servers) · [Strict checks](#strict-checks) |
 | [Explain tool costs](#explain-tool-costs) | [JSON reports](#json-usage) · [Diff two reports](#pr-regression-checks) · [Field attribution](#field-attribution) |
 | [Compare profiles](#compare-profiles) | [Saved catalogs](#compare-saved-catalogs-offline) · [Live comparison](#try-all-four-profiles-live) |
@@ -30,9 +30,11 @@ Tare lists the tools and shows what each one costs. `--strict` checks only this 
 | [Claude Code hook](#claude-code-hook) | [OTLP settings](#environment-variables) |
 | [Accuracy](#accuracy) | [Privacy](#privacy) · [Upgrading](#upgrading) · [Performance](#measure-performance) · [Roadmap](#roadmap) |
 
-## Try Microsoft Learn
+## Try the MCP Budget Allocator
 
-The [Microsoft Learn MCP server](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference) is public. You don't need an API key. Paste this into Bash or Zsh to try it in a temporary directory without touching your project's config.
+The MCP project's [Budget Allocator demo](https://example-server.modelcontextprotocol.io/) exposes a single tool, `get-budget-data`.
+
+Paste this into Bash or Zsh. It uses a temporary directory and needs no API key. Tare lists the tool without calling it.
 
 ```bash
 (
@@ -40,9 +42,9 @@ The [Microsoft Learn MCP server](https://learn.microsoft.com/en-us/training/supp
   cat > .mcp.json <<'JSON'
 {
   "mcpServers": {
-    "learn": {
+    "budget": {
       "type": "http",
-      "url": "https://learn.microsoft.com/api/mcp"
+      "url": "https://example-server.modelcontextprotocol.io/budget-allocator/mcp"
     }
   }
 }
@@ -51,15 +53,20 @@ JSON
 )
 ```
 
-When we ran this, Tare estimated **1,530 Claude tokens** before the first search. The three tool definitions accounted for 1,499 tokens and the server metadata added 31.
+Here's what we saw with the default Claude estimate.
 
-| Tool | Estimated tokens |
-| --- | ---: |
-| `microsoft_code_sample_search` | 613 |
-| `microsoft_docs_search` | 507 |
-| `microsoft_docs_fetch` | 379 |
+```text
+~1,027 total = 992 in tool definitions + 35 in server metadata
 
-For `microsoft_docs_fetch`, the description alone took 229 of the 379 tokens. Microsoft can change the tools, so your numbers may differ.
+budget.get-budget-data  ~992 tokens
+  Output schema          812   82%
+  Metadata                52    5%
+  Description             48    5%
+  Input schema            43    4%
+  Name and wrapper        37    4%
+```
+
+The output schema accounts for **82% of the tool's cost**. The `categories` field alone (`/outputSchema/properties/config/properties/categories`) took 147 tokens, about three times the entire tool description. Your numbers may differ as the demo changes.
 
 ## Two-tool example
 
@@ -154,7 +161,7 @@ On macOS, ordinary discovery also reads cached connector definitions under `~/Li
 
 ### Hosted MCP servers
 
-Tare supports stdio and Streamable HTTP. Legacy SSE endpoints fall back to an incomplete inspection. For a public endpoint, see [Microsoft Learn](#try-microsoft-learn). If the server requires a bearer token, put the endpoint and header template in `.mcp.json`.
+Tare supports stdio and Streamable HTTP. Legacy SSE endpoints fall back to an incomplete inspection. For a public endpoint, see the [Budget Allocator example](#try-the-mcp-budget-allocator). If the server requires a bearer token, put the endpoint and header template in `.mcp.json`.
 
 ```json
 {
