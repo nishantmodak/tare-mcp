@@ -1,8 +1,3 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import {
-  StreamableHTTPClientTransport,
-  StreamableHTTPError
-} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { VERSION } from "../version.js";
 import { resolveHeaderEnv } from "../utils/envInterpolation.js";
 import { formatTimeout, TimeoutError, withTimeout } from "../utils/timeout.js";
@@ -11,10 +6,6 @@ import { createStaticInspection } from "./staticInspector.js";
 import type { InspectorOptions, InspectedServer, NormalizedServer } from "./types.js";
 
 function errorStatus(error: unknown): number | undefined {
-  if (error instanceof StreamableHTTPError) {
-    return error.code;
-  }
-
   if (error && typeof error === "object" && "status" in error) {
     const status = Number((error as { status?: unknown }).status);
     return Number.isFinite(status) ? status : undefined;
@@ -108,6 +99,9 @@ export async function inspectStreamableHttpServer(
     ]);
   }
 
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StreamableHTTPClientTransport, StreamableHTTPError } =
+    await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
   const transport = new StreamableHTTPClientTransport(url, {
     requestInit: {
       headers: headerResolution.headers
@@ -148,7 +142,10 @@ export async function inspectStreamableHttpServer(
     return createStaticInspection(
       server,
       "fallback-static-insufficient",
-      failureWarnings(error, options.timeoutMs)
+      failureWarnings(
+        error instanceof StreamableHTTPError ? { status: error.code } : error,
+        options.timeoutMs
+      )
     );
   }
 }

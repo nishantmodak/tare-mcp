@@ -12,18 +12,38 @@ import type {
   TokenDelta,
   ValueDelta
 } from "./diffTypes.js";
+import { compatibleCounts, costChanges } from "./costChanges.js";
 import { VERSION } from "../version.js";
 
 export type DiffReportsOptions = {
   basePath: string;
   headPath: string;
   generatedAt?: string;
+  explain?: boolean;
   tokenizer?: DiffTokenizer;
 };
 
 type ReportServer = TareReport["servers"][number];
 type ReportTool = ReportServer["tools"][number];
 type ReportOverlapCluster = TareReport["overlapClusters"][number];
+
+export function diffSummary(
+  baseReport: TareReport,
+  headReport: TareReport
+): TareDiffReport["summary"] {
+  return {
+    servers: numericDelta(baseReport.summary.servers, headReport.summary.servers),
+    tools: numericDelta(baseReport.summary.tools, headReport.summary.tools),
+    estimatedTokens: tokenDelta(
+      baseReport.summary.estimatedTokens,
+      headReport.summary.estimatedTokens
+    ),
+    overlapClusters: numericDelta(
+      baseReport.overlapClusters.length,
+      headReport.overlapClusters.length
+    )
+  };
+}
 
 export function diffReports(
   baseReport: TareReport,
@@ -39,6 +59,9 @@ export function diffReports(
   const headClusters = buildClusterMap(headReport);
 
   const report: TareDiffReport = {
+    schemaVersion: 1,
+    tokenizer,
+    ...(options.explain ? { changes: costChanges(baseReport, headReport, tokenizer, true) } : {}),
     version: VERSION,
     generatedAt: options.generatedAt ?? new Date().toISOString(),
     base: {
@@ -51,18 +74,7 @@ export function diffReports(
       reportVersion: headReport.version,
       generatedAt: headReport.generatedAt
     },
-    summary: {
-      servers: numericDelta(baseReport.summary.servers, headReport.summary.servers),
-      tools: numericDelta(baseReport.summary.tools, headReport.summary.tools),
-      estimatedTokens: tokenDelta(
-        baseReport.summary.estimatedTokens,
-        headReport.summary.estimatedTokens
-      ),
-      overlapClusters: numericDelta(
-        baseReport.overlapClusters.length,
-        headReport.overlapClusters.length
-      )
-    },
+    summary: diffSummary(baseReport, headReport),
     servers: diffServers(baseServers, headServers, tokenizer),
     tools: diffTools(baseTools, headTools, tokenizer),
     overlapClusters: diffOverlapClusters(baseClusters, headClusters),
@@ -71,6 +83,17 @@ export function diffReports(
     warnings: buildWarnings(baseReport, headReport)
   };
 
+  if (!compatibleCounts(baseReport, headReport, tokenizer))
+    report.warnings.push("Different token counting methods.");
+  if (
+    options.explain &&
+    [baseReport, headReport].some((r) =>
+      r.servers.some((s) => s.tools.some((t) => !t.breakdown?.sections))
+    )
+  )
+    report.warnings.push(
+      "Partial attribution. Regenerate both reports with explain for nested field costs."
+    );
   report.recommendations = buildDiffRecommendations(report, tokenizer);
   return report;
 }

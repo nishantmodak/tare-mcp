@@ -4,6 +4,20 @@ All notable changes to `tare-mcp` are documented in this file.
 
 ## Unreleased
 
+## [0.8.0]
+
+### Added
+
+- Check per-profile token budgets, remaining tokens and absolute or percentage growth with `tare-mcp check`. The package includes a JSON Schema, a four-profile example and a multi-profile SVG badge.
+- Run `tare-mcp diff --explain --markdown` on explained reports to see tool and schema field changes with before and after estimates. JSON includes the full list. Changes to allocated shares on fields with unchanged local weights appear separately.
+- Compare a PR with its base checkout or a saved snapshot. Publish one optional comment from a separate job with no checkout. The measurement job needs only read access. The comment reports failed budgets even when token counts stay flat.
+- Use `checkProfiles` and Markdown renderers from Node.js. `compareProfiles` accepts individual budgets.
+
+### Compatibility and performance
+
+- Existing single-report inspections and `compare` workflows continue to work. Versioned reports include the actual counting methods, including local fallbacks and mixed API runs. Regenerate both sides with `explain` for nested fields. Older reports fall back to the available detail.
+- Offline report diffs load the tokenizer and live SDK only when needed. Live comparisons reuse identical local tool estimates and explanations within a run. Every configured server is still inspected.
+
 ## [0.7.1] - 2026-12-14
 
 ### Added
@@ -87,6 +101,7 @@ All notable changes to `tare-mcp` are documented in this file.
 - Include cached hosted connectors in hook telemetry and encode OTLP `int64` values as decimal strings.
 - Reject malformed and non-positive `TARE_HOOK_BUDGET` values.
 
+[0.8.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/nishantmodak/tare-mcp/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/nishantmodak/tare-mcp/compare/v0.5.0...v0.6.0

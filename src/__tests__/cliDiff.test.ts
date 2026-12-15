@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { TareDiffReport } from "../diff/diffTypes.js";
@@ -165,14 +165,96 @@ describe("tare-mcp diff CLI", () => {
   });
 });
 
-function runCli(args: string[]): Promise<CliResult> {
+it("writes a private snapshot, replays a saved profile, and blocks a regression", async () => {
+  const dir = await tempDir();
+  try {
+    const policy = {
+      profiles: { standard: { config: "report.json", budget: 2400 } },
+      regression: { maxTokenIncreasePercent: 1 }
+    };
+    const save = (name: string, value: unknown) =>
+      writeFile(path.join(dir.path, name), JSON.stringify(value));
+    await save("tare.config.json", policy);
+    await save("report.json", baseReport());
+    const check = (...args: string[]) => runCli(["check", "--json", ...args], dir.path);
+    expect((await check()).stderr).toContain("require a baseline");
+    expect((await check("--base-directory", ".")).stderr).toContain("separate checkout");
+    expect((await check("--baseline=")).code).toBe(1);
+    const first = await check("--snapshot", "snapshot.json");
+    expect(first.code).toBe(0);
+    expect(JSON.parse(first.stdout).warnings.join(" ")).toContain("not evaluated");
+    expect((await stat(path.join(dir.path, "snapshot.json"))).mode & 0o777).toBe(0o600);
+    await save("report.json", headReport());
+    expect((await check("--snapshot", "snapshot.json")).code).toBe(1);
+    const replay = await check("--baseline", "snapshot.json");
+    expect(replay.code).toBe(1);
+    expect(JSON.parse(replay.stdout).profiles[0]).toMatchObject({
+      baseTokens: 2000,
+      tokens: 3800,
+      headroom: -1400,
+      thresholds: [{ actual: 90, exceeded: true }]
+    });
+  } finally {
+    await dir.cleanup();
+  }
+}, 20000);
+
+it("renders an explained Markdown diff without publishing tool descriptions", async () => {
+  const dir = await tempDir();
+  try {
+    await writeFile(path.join(dir.path, "a.json"), JSON.stringify(baseReport()));
+    await writeFile(path.join(dir.path, "b.json"), JSON.stringify(headReport()));
+    const result = await runCli(
+      [
+        "diff",
+        "a.json",
+        "b.json",
+        "--explain",
+        "--markdown",
+        "--max-token-increase-percent",
+        "89.99"
+      ],
+      dir.path
+    );
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain("github.search_code");
+    expect(result.stdout).toContain("Partial attribution");
+    expect(result.stdout).not.toContain("Search code and files.");
+  } finally {
+    await dir.cleanup();
+  }
+});
+
+it("rejects percentage growth from zero as invalid diff input", async () => {
+  const dir = await tempDir();
+  try {
+    const empty = baseReport();
+    empty.summary.estimatedTokens.claude = 0;
+    await writeFile(path.join(dir.path, "a.json"), JSON.stringify(empty));
+    await writeFile(path.join(dir.path, "b.json"), JSON.stringify(headReport()));
+    const result = await runCli(
+      ["diff", "a.json", "b.json", "--max-token-increase-percent", "5"],
+      dir.path
+    );
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("positive baseline");
+  } finally {
+    await dir.cleanup();
+  }
+});
+
+function runCli(args: string[], cwd?: string): Promise<CliResult> {
   const cliPath = path.join(import.meta.dirname, "..", "cli.ts");
   const repoRoot = path.join(import.meta.dirname, "..", "..");
-  const child = spawn(process.execPath, ["--import", "tsx", cliPath, ...args], {
-    cwd: repoRoot,
-    env: { ...process.env, NO_COLOR: "1" },
-    stdio: ["ignore", "pipe", "pipe"]
-  });
+  const child = spawn(
+    process.execPath,
+    ["--import", import.meta.resolve("tsx"), cliPath, ...args],
+    {
+      cwd: cwd ?? repoRoot,
+      env: { ...process.env, NO_COLOR: "1" },
+      stdio: ["ignore", "pipe", "pipe"]
+    }
+  );
 
   let stdout = "";
   let stderr = "";

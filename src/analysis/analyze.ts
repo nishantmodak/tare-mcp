@@ -2,10 +2,20 @@ import { VERSION } from "../version.js";
 import type { InspectedServer, ToolContextPayload } from "../inspectors/types.js";
 import { stableStringify } from "../utils/stableJson.js";
 import type { TokenEstimator } from "../tokens/countTokens.js";
-import { explainTool } from "./explain.js";
+import { hashText } from "../utils/hash.js";
+import { explainTool, type ToolBreakdown } from "./explain.js";
 import { buildRecommendations, rankOptimizations } from "./recommendations.js";
 import { OverlapDetector } from "./overlapDetector.js";
 import type { AnalyzedTool, TareReport } from "./types.js";
+
+// Scoped to one CLI invocation. Only local, successfully counted payloads are reusable.
+export type ProfileCache = Map<
+  string,
+  {
+    estimatedTokens: AnalyzedTool["estimatedTokens"];
+    breakdown?: ToolBreakdown;
+  }
+>;
 
 export type AnalyzeOptions = {
   explain?: boolean;
@@ -61,16 +71,18 @@ export function analyzeServers(
 export function measureProfile(
   inspectedServers: InspectedServer[],
   tokenEstimator: TokenEstimator,
-  options: AnalyzeOptions
+  options: AnalyzeOptions,
+  cache?: ProfileCache
 ): Promise<TareReport> {
-  return analyze(inspectedServers, tokenEstimator, options, "comparison");
+  return analyze(inspectedServers, tokenEstimator, options, "comparison", cache);
 }
 
 async function analyze(
   inspectedServers: InspectedServer[],
   tokenEstimator: TokenEstimator,
   options: AnalyzeOptions,
-  mode: "full" | "comparison"
+  mode: "full" | "comparison",
+  cache?: ProfileCache
 ): Promise<TareReport> {
   const liveToolsForOverlap: AnalyzedTool[] = [];
   const warnings = [...(options.warnings ?? [])];
@@ -85,32 +97,43 @@ async function analyze(
 
     for (const tool of server.toolDefinitions) {
       const payload = toolPayload(server, tool);
-      const estimates = await tokenEstimator.count(stableStringify(payload));
-      serverClaude += estimates.claude.tokens;
-      serverOpenAi += estimates.openaiCl100k.tokens;
+      const text = stableStringify(payload);
+      const key = cache
+        ? `${options.explain ? (options.tokenizer ?? "claude") : "total"}:${hashText(text)}`
+        : "";
+      let measurement = cache?.get(key);
+      if (!measurement) {
+        const estimates = await tokenEstimator.count(text);
+        const estimatedTokens = {
+          claude: estimates.claude.tokens,
+          openaiCl100k: estimates.openaiCl100k.tokens
+        };
+        measurement = {
+          estimatedTokens,
+          ...(options.explain
+            ? { breakdown: await explainTool(payload, estimatedTokens, options.tokenizer) }
+            : {})
+        };
+        if (!estimates.openaiCl100k.warning && cache && cache.size < 4096)
+          cache.set(key, measurement);
+      }
+      serverClaude += measurement.estimatedTokens.claude;
+      serverOpenAi += measurement.estimatedTokens.openaiCl100k;
 
       const analyzedTool = {
         server: server.name,
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
-        estimatedTokens: {
-          claude: estimates.claude.tokens,
-          openaiCl100k: estimates.openaiCl100k.tokens
-        },
+        estimatedTokens: measurement.estimatedTokens,
         hasInputSchema: tool.inputSchema !== undefined
       };
 
       tools.push({
         name: analyzedTool.name,
         description: analyzedTool.description,
-        estimatedTokens: analyzedTool.estimatedTokens,
         hasInputSchema: analyzedTool.hasInputSchema,
-        ...(options.explain
-          ? {
-              breakdown: await explainTool(payload, analyzedTool.estimatedTokens, options.tokenizer)
-            }
-          : {})
+        ...measurement
       });
 
       if (
@@ -151,6 +174,8 @@ async function analyze(
     0
   );
   const report: TareReport = {
+    schemaVersion: 1,
+    provenance: tokenEstimator.provenance,
     version: VERSION,
     generatedAt: new Date().toISOString(),
     summary: {

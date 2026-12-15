@@ -1,5 +1,3 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { VERSION } from "../version.js";
 import { collectSecretValues, redactText } from "../utils/redact.js";
 import { formatTimeout, TimeoutError, withTimeout } from "../utils/timeout.js";
@@ -62,9 +60,12 @@ export async function inspectStdioServer(
     ]);
   }
 
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
   const secrets = collectSecretValues(server.env);
   const transport = new StdioClientTransport({
     command: server.command,
+    cwd: options.cwd,
     args: server.args ?? [],
     env: buildServerEnv(server),
     stderr: "pipe"

@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v6
         with:
@@ -111,3 +112,28 @@ jobs:
           expected=$(jq -r '.summary.estimatedTokens.openaiCl100k' examples/live-stdio/baseline.json)
           test "$TOKENS" = "$expected"
           jq -e '.passed and .tokenizer == "openai" and (.profiles | length == 2) and .profiles[1].delta == 0' "$REPORT"
+
+      - name: Check all configured budgets against the PR base
+        if: github.event_name == 'pull_request'
+        id: policy
+        uses: ./
+        with:
+          working-directory: examples/profiles
+          config: tare.config.json
+          explain: "true"
+          live: "true"
+          baseline: auto
+          base-setup: prepare-base.sh
+          comment: "true"
+          badge: profiles.svg
+
+      - name: Check baseline provenance, badge and isolated publisher input
+        if: github.event_name == 'pull_request'
+        env:
+          REPORT: ${{ steps.policy.outputs.report }}
+          COMMENT_DATA: ${{ steps.policy.outputs.comment-data }}
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          jq -e --arg base "$EXPECTED_BASE" '.passed and (.profiles | length == 4) and all(.profiles[]; .baseProvenance.revision == $base and .headroom >= 0)' "$REPORT"
+          jq -e '(.profiles | length == 4) and .profiles[0].budget == 600' <<< "$COMMENT_DATA"
+          git diff --exit-code -- examples/profiles/profiles.svg

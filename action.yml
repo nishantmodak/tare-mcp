@@ -8,6 +8,15 @@ inputs:
   working-directory:
     description: Directory containing MCP configuration or comparison files.
     default: "."
+  config:
+    description: Run a configured check with this relative tare.config.json file.
+  comment:
+    description: Emit bounded comment data for the separate comment Action. Requires config and a baseline.
+    default: "false"
+  base-setup:
+    description: Trusted Bash script relative to working-directory to prepare an automatic live base checkout.
+  base-directory:
+    description: Prepared baseline working directory, relative to the workspace. Use with config instead of baseline.
   compare:
     description: Compare standard with one or more alternative profiles.
     default: "false"
@@ -29,16 +38,18 @@ inputs:
     description: Maximum estimated tokens per profile or inspection. Required for a badge.
   tokenizer:
     description: Tokenizer for the budget and regression check (claude or openai).
-    default: claude
+    default: ""
   timeout:
     description: Live inspection timeout per server in milliseconds.
     default: "5000"
   badge:
     description: Optional SVG output path relative to the working directory.
   baseline:
-    description: Optional baseline JSON path relative to the working directory.
+    description: Inspection report, configured snapshot, or auto for a configured PR check.
   max-token-increase:
     description: Allowed token growth against the baseline.
+  max-token-increase-percent:
+    description: Allowed percentage growth against an inspection baseline.
   max-tool-increase:
     description: Allowed tool count growth against the baseline.
   max-server-increase:
@@ -47,6 +58,9 @@ inputs:
     description: Allowed new overlap clusters against the baseline.
 
 outputs:
+  comment-data:
+    description: Compact change data for the isolated comment publisher.
+    value: ${{ steps.check.outputs.comment-data }}
   report:
     description: Absolute path to the inspection or comparison JSON report on the runner.
     value: ${{ steps.check.outputs.report }}
@@ -67,6 +81,12 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        TARE_INPUT_CONFIG: ${{ inputs.config }}
+        TARE_INPUT_COMMENT: ${{ inputs.comment }}
+        TARE_INPUT_BASE_SETUP: ${{ inputs.base-setup }}
+        TARE_INPUT_BASE_DIRECTORY: ${{ inputs.base-directory }}
+        TARE_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        TARE_INPUT_MAX_PERCENT: ${{ inputs.max-token-increase-percent }}
         TARE_INPUT_COMPARE: ${{ inputs.compare }}
         TARE_INPUT_LIVE: ${{ inputs.live }}
         TARE_INPUT_STANDARD: ${{ inputs.standard }}

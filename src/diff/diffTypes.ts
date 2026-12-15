@@ -1,5 +1,7 @@
 import type { Confidence, InspectionMode, ReportTransportKind } from "../inspectors/types.js";
 
+export class DiffInputError extends Error {}
+
 export type DiffTokenizer = "claude" | "openai";
 
 export type DiffTokenTotals = {
@@ -86,7 +88,18 @@ export type ThresholdResult = {
   exceeded: boolean;
 };
 
+export type CostChange = {
+  server: string;
+  tool: string;
+  path: string;
+  base: number;
+  head: number;
+  delta: number;
+};
 export type TareDiffReport = {
+  schemaVersion?: 1;
+  tokenizer?: DiffTokenizer;
+  changes?: CostChange[];
   version: string;
   generatedAt: string;
   base: {
@@ -129,6 +142,7 @@ export type TareDiffReport = {
 
 export type DiffThresholdOptions = {
   maxTokenIncrease?: number;
+  maxTokenIncreasePercent?: number;
   maxToolIncrease?: number;
   maxServerIncrease?: number;
   maxOverlapIncrease?: number;

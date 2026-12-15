@@ -9,6 +9,11 @@ export function inspectionFailures(
   }: { strict?: boolean; requireEveryServer?: boolean } = {}
 ): string[] {
   const { summary, servers, metadata } = report;
+  if (
+    report.schemaVersion !== undefined &&
+    (report.schemaVersion !== 1 || !report.provenance?.claude || !report.provenance.openaiCl100k)
+  )
+    return ["Unsupported report version or missing counting provenance."];
   const failures: string[] = [];
   const programmatic = metadata.inspectionMode === "programmatic";
   if (strict && programmatic) return ["Strict checks require live reports."];

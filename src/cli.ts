@@ -1,3 +1,6 @@
+import { compatibleCounts } from "./diff/costChanges.js";
+import { renderDiffMarkdown, renderCostChanges } from "./reporters/markdown.js";
+import { runCheck } from "./check.js";
 import { Command } from "commander";
 import { z } from "zod";
 import {
@@ -9,15 +12,15 @@ import {
 } from "./analysis/compare.js";
 import { loadProfile } from "./api/loadProfile.js";
 import { inspectionFailures } from "./analysis/inspectionFailures.js";
-import { analyzeServers, measureProfile } from "./analysis/analyze.js";
+import { analyzeServers, measureProfile, type ProfileCache } from "./analysis/analyze.js";
 import type { TareReport } from "./analysis/types.js";
 import { discoverConfigs, discoverProjectConfigs } from "./discovery/discoverConfigs.js";
 import { discoverSessionServers, mergeSessionServers } from "./discovery/discoverSessionServers.js";
-import { parseConfigFile } from "./discovery/parseConfig.js";
+import { parseConfigFile, type ParsedConfig } from "./discovery/parseConfig.js";
 import { buildDiffRecommendations, diffReports } from "./diff/diffReports.js";
 import { loadReport, ReportLoadError } from "./diff/loadReport.js";
 import { evaluateDiffThresholds, hasThresholdFailure } from "./diff/thresholds.js";
-import type { DiffTokenizer } from "./diff/diffTypes.js";
+import { DiffInputError, type DiffTokenizer } from "./diff/diffTypes.js";
 import type { NormalizedServer, InspectedServer } from "./inspectors/types.js";
 import { createStaticInspection } from "./inspectors/staticInspector.js";
 import { inspectStdioServer } from "./inspectors/stdioMcpInspector.js";
@@ -57,6 +60,9 @@ const CliOptionsSchema = z.object({
 type CliOptions = z.infer<typeof CliOptionsSchema>;
 
 const DiffOptionsSchema = z.object({
+  explain: z.boolean().default(false),
+  markdown: z.boolean().default(false),
+  maxTokenIncreasePercent: z.coerce.number().nonnegative().optional(),
   strict: z.boolean().default(false),
   base: z.string().optional(),
   head: z.string().optional(),
@@ -118,7 +124,8 @@ function printInspectionWarning(server: string, inspected: InspectedServer): voi
 async function inspectServer(
   server: NormalizedServer,
   options: CliOptions,
-  quiet: boolean
+  quiet: boolean,
+  cwd?: string
 ): Promise<InspectedServer> {
   if (options.noExec) {
     return createStaticInspection(server);
@@ -127,7 +134,7 @@ async function inspectServer(
   let inspected: InspectedServer;
   if (server.transport === "stdio") {
     if (!quiet) status(`Inspecting ${server.name} via stdio...`);
-    inspected = await inspectStdioServer(server, { timeoutMs: options.timeout });
+    inspected = await inspectStdioServer(server, { timeoutMs: options.timeout, cwd });
   } else if (server.transport === "streamable-http" || server.transport === "http") {
     if (!quiet) status(`Inspecting ${server.name} via streamable-http...`);
     inspected = await inspectStreamableHttpServer(server, { timeoutMs: options.timeout });
@@ -143,18 +150,25 @@ async function inspectServer(
 }
 
 async function inspectConfigs(
-  discovered: { paths: string[]; warnings: string[] },
+  discovered: { paths: string[]; warnings: string[] } | { config: ParsedConfig; cwd: string },
   options: CliOptions,
-  mode: "analyze" | "explain" | "compare"
+  mode: "analyze" | "explain" | "compare" | "compareExplain",
+  cache?: ProfileCache
 ): Promise<TareReport> {
-  const parsedConfigs = await Promise.all(
-    discovered.paths.map((configPath) => parseConfigFile(configPath))
-  );
-  const warnings = [...discovered.warnings, ...parsedConfigs.flatMap((config) => config.warnings)];
+  const parsedConfigs =
+    "config" in discovered
+      ? [discovered.config]
+      : await Promise.all(discovered.paths.map(parseConfigFile));
+  const warnings = [
+    ...("warnings" in discovered ? discovered.warnings : []),
+    ...parsedConfigs.flatMap((config) => config.warnings)
+  ];
+  const cwd = "cwd" in discovered ? discovered.cwd : undefined;
   const servers = parsedConfigs
     .flatMap((config) => config.servers)
     .filter((server) => !server.disabled);
-  const requireComplete = options.strict || mode === "compare";
+  const comparing = mode === "compare" || mode === "compareExplain";
+  const requireComplete = options.strict || comparing;
   if (requireComplete && new Set(servers.map((server) => server.name)).size !== servers.length) {
     warnings.push("Duplicate enabled server names across project configs.");
   }
@@ -163,9 +177,9 @@ async function inspectConfigs(
   // Fail before any configured process or endpoint runs on invalid CI input.
   if (!requireComplete || !warnings.length) {
     // Keep server names and headers out of machine-readable comparison logs.
-    const quiet = mode === "compare" && options.json;
+    const quiet = comparing && options.json;
     for (const server of servers) {
-      inspectedServers.push(await inspectServer(server, options, quiet));
+      inspectedServers.push(await inspectServer(server, options, quiet, cwd));
     }
   }
 
@@ -179,11 +193,12 @@ async function inspectConfigs(
     process.env.TARE_CLAUDE_TOKENIZER === "api" || process.env.TARE_CLAUDE_TOKENIZER === "local"
       ? process.env.TARE_CLAUDE_TOKENIZER
       : undefined;
-  const analyze = mode === "compare" ? measureProfile : analyzeServers;
+  const claudeTokenizerMode = envClaudeTokenizer ?? options.claudeTokenizer;
+  const analyze = comparing ? measureProfile : analyzeServers;
   const report = await analyze(
     allInspectedServers,
     new TokenEstimator({
-      claudeTokenizerMode: envClaudeTokenizer ?? options.claudeTokenizer,
+      claudeTokenizerMode,
       anthropicApiKey: process.env.ANTHROPIC_API_KEY,
       anthropicModel: process.env.TARE_ANTHROPIC_MODEL,
       anthropicDisabled: process.env.TARE_DISABLE_ANTHROPIC_TOKEN_API === "1",
@@ -191,12 +206,13 @@ async function inspectConfigs(
       onWarning: (warning) => tokenWarnings.push(warning)
     }),
     {
-      explain: mode === "explain",
+      explain: mode === "explain" || mode === "compareExplain",
       tokenizer: options.tokenizer,
-      configFiles: discovered.paths.length,
+      configFiles: parsedConfigs.length,
       staticOnly: options.noExec,
       warnings
-    }
+    },
+    claudeTokenizerMode === "local" ? cache : undefined
   );
   // Token warnings are emitted while payloads are counted.
   // Append them after analysis so JSON/human reports include opt-in API fallback notices.
@@ -206,7 +222,7 @@ async function inspectConfigs(
 
 function profileFile(value: string, previous?: string): string {
   if (previous !== undefined || !value.trim()) {
-    throw new UsageError("Supply exactly one non-empty file path per profile.");
+    throw new UsageError("Supply exactly one non-empty file or directory path per option.");
   }
   return value;
 }
@@ -226,10 +242,11 @@ async function runCompare(
   if (!files.live && options.claudeTokenizer === "api") {
     throw new UsageError("Offline comparison uses saved estimates or local token counts.");
   }
+  const cache: ProfileCache = new Map();
   const read = async (profile: Profile, name: string) => {
     const path = expandHome(name);
     return files.live
-      ? inspectConfigs({ paths: [path], warnings: [] }, options, "compare")
+      ? inspectConfigs({ paths: [path], warnings: [] }, options, "compare", cache)
       : loadProfile(path, options.json ? profileLabels[profile] : undefined);
   };
   const reports: ProfileInputs<TareReport> = { standard: await read("standard", files.standard) };
@@ -272,6 +289,7 @@ async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<numbe
   const budgetExceeded = options.budget !== undefined && actual > options.budget;
   if (options.budget !== undefined) {
     report.metadata.budgetTokens = options.budget;
+    if (!failures.length) report.metadata.headroom = options.budget - actual;
     report.metadata.budgetTokenizer = budgetTokenizer;
     report.metadata.budgetExceeded = budgetExceeded;
   }
@@ -305,12 +323,15 @@ async function runDiff(
 ): Promise<number> {
   try {
     const options = DiffOptionsSchema.parse(rawOptions);
+    if (options.json && options.markdown) throw new UsageError("Choose --json or --markdown.");
     const paths = normalizeDiffPaths(baseArg, headArg, options);
     const [base, head] = await Promise.all([
       loadReport(expandHome(paths.basePath)),
       loadReport(expandHome(paths.headPath))
     ]);
     if (options.strict) {
+      if (!compatibleCounts(base.report, head.report, options.tokenizer))
+        throw new UsageError("Different token counting methods.");
       for (const input of [base, head]) {
         const failures = inspectionFailures(input.report);
         if (failures.length > 0) {
@@ -325,10 +346,12 @@ async function runDiff(
     const report = diffReports(base.report, head.report, {
       basePath: base.path,
       headPath: head.path,
+      explain: options.explain,
       tokenizer
     });
 
     report.thresholds = evaluateDiffThresholds(report, {
+      maxTokenIncreasePercent: options.maxTokenIncreasePercent,
       maxTokenIncrease: options.maxTokenIncrease,
       maxToolIncrease: options.maxToolIncrease,
       maxServerIncrease: options.maxServerIncrease,
@@ -337,15 +360,21 @@ async function runDiff(
     });
     report.recommendations = buildDiffRecommendations(report, tokenizer);
 
-    if (options.json) {
+    if (options.markdown) process.stdout.write(renderDiffMarkdown(report));
+    else if (options.json) {
       process.stdout.write(renderDiffJsonReport(report));
     } else {
       process.stdout.write(renderDiffHumanReport(report, { tokenizer: options.tokenizer }));
+      if (report.changes) process.stdout.write(renderCostChanges(report.changes));
       process.stdout.write(renderDiffThresholdFailure(report, { tokenizer: options.tokenizer }));
     }
 
     return hasThresholdFailure(report) ? 1 : 0;
   } catch (error) {
+    if (error instanceof DiffInputError) {
+      process.stderr.write(`FAILED: invalid tare-mcp report.\n\n${error.message}\n`);
+      return 2;
+    }
     if (isExpectedDiffError(error)) {
       process.stderr.write(`${formatDiffError(error)}\n`);
       return 2;
@@ -437,6 +466,52 @@ export function createProgram(): Command {
     });
 
   program
+    .command("check")
+    .description(
+      "Check configured profile budgets and changes against a snapshot or base directory."
+    )
+    .option(
+      "--config <file>",
+      "Budget configuration relative to the working directory.",
+      "tare.config.json"
+    )
+    .option("--live", "Launch trusted MCP configs. Default: read saved reports.")
+    .option("--explain", "Include field changes and save complete attribution.")
+    .option("--baseline <file>", "Compare to a saved profile snapshot.", profileFile)
+    .option(
+      "--base-directory <dir>",
+      "Inspect the same paths under a second checkout.",
+      profileFile
+    )
+    .option("--snapshot <file>", "Save a private JSON snapshot to a new file.", profileFile)
+    .option("--markdown", "Write the Markdown summary (default).")
+    .addHelpText(
+      "after",
+      "\nUse --json for all changes, --badge <file.svg> for budgets, and --tokenizer <name> to override the policy.\nLive checks also accept --timeout <ms> and --claude-tokenizer <mode>."
+    )
+    .action(async (flags) => {
+      const options = CliOptionsSchema.parse(normalizeRawOptions(program.opts()));
+      if (options.budget !== undefined)
+        throw new UsageError("Set budgets in tare.config.json for check.");
+      if (flags.live && options.noExec) throw new UsageError("--live conflicts with --no-exec.");
+      if (!flags.live && options.claudeTokenizer === "api")
+        throw new UsageError("Saved reports use their original estimates.");
+      const tokenizer =
+        program.getOptionValueSource("tokenizer") === "cli" ? options.tokenizer : undefined;
+      const cache: ProfileCache = new Map();
+      process.exitCode = await runCheck(
+        { ...options, ...flags, tokenizer },
+        (config, tokenizer, cwd) =>
+          inspectConfigs(
+            { config, cwd },
+            { ...options, strict: true, json: true, tokenizer },
+            flags.explain ? "compareExplain" : "compare",
+            cache
+          )
+      );
+    });
+
+  program
     .command("explain")
     .description("Break down per-tool token estimates by field and schema section.")
     .argument("[server.tool]", "Show a single fully qualified tool name.")
@@ -489,6 +564,9 @@ export function createProgram(): Command {
     .option("--base <path>", "Baseline JSON report from tare-mcp --json.")
     .option("--head <path>", "Head JSON report from tare-mcp --json.")
     .option("--json", "Output JSON diff report.")
+    .option("--explain", "Attribute token changes to tools and schema fields.")
+    .option("--markdown", "Render a Markdown change report.")
+    .option("--max-token-increase-percent <percent>", "Allowed percentage increase from base.")
     .option("--max-token-increase <tokens>", "Fail if token increase exceeds this value.")
     .option("--max-tool-increase <tools>", "Fail if tool count increase exceeds this value.")
     .option("--max-server-increase <servers>", "Fail if server count increase exceeds this value.")

@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "tokenizer": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "openai"
+      ]
+    },
+    "budget": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "regression": {
+      "type": "object",
+      "properties": {
+        "maxTokenIncrease": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxTokenIncreasePercent": {
+          "type": "number",
+          "minimum": 0
+        },
+        "maxToolIncrease": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxServerIncrease": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "profiles": {
+      "type": "object",
+      "properties": {
+        "standard": {
+          "type": "object",
+          "properties": {
+            "config": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "budget": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "regression": {
+              "type": "object",
+              "properties": {
+                "maxTokenIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxTokenIncreasePercent": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "maxToolIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxServerIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "config"
+          ],
+          "additionalProperties": false
+        },
+        "readOnly": {
+          "type": "object",
+          "properties": {
+            "config": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "budget": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "regression": {
+              "type": "object",
+              "properties": {
+                "maxTokenIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxTokenIncreasePercent": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "maxToolIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxServerIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "config"
+          ],
+          "additionalProperties": false
+        },
+        "codeMode": {
+          "type": "object",
+          "properties": {
+            "config": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "budget": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "regression": {
+              "type": "object",
+              "properties": {
+                "maxTokenIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxTokenIncreasePercent": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "maxToolIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxServerIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "config"
+          ],
+          "additionalProperties": false
+        },
+        "codeModeReadOnly": {
+          "type": "object",
+          "properties": {
+            "config": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "budget": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "regression": {
+              "type": "object",
+              "properties": {
+                "maxTokenIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxTokenIncreasePercent": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "maxToolIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxServerIncrease": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "config"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "standard"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "profiles"
+  ],
+  "additionalProperties": false
+}

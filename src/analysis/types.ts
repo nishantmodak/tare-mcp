@@ -32,6 +32,8 @@ export type OverlapCluster = {
 };
 
 export type TareReport = {
+  schemaVersion?: 1;
+  provenance?: { claude: string; openaiCl100k: string; revision?: string };
   version: string;
   generatedAt: string;
   summary: {
@@ -98,6 +100,7 @@ export type TareReport = {
     budgetExceeded?: boolean;
     strictFailures?: string[];
     budgetTokens?: number;
+    headroom?: number;
     budgetTokenizer?: "claude" | "openai";
   };
 };

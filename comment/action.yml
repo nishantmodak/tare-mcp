@@ -1,0 +1,15 @@
+name: tare-mcp PR comment
+description: Publish a single PR cost summary in an isolated job without checking out or running project code.
+inputs:
+  data:
+    description: The comment-data output from the read-only tare-mcp job.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Update the tare-mcp comment
+      shell: bash
+      env:
+        TARE_COMMENT_DATA: ${{ inputs.data }}
+        GH_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/main.mjs"

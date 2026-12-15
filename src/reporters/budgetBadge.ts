@@ -9,11 +9,15 @@ export async function writeBudgetBadge(
   budget: number,
   tokenizer: BudgetTokenizer
 ): Promise<void> {
+  await writeSvg(path, renderBudgetBadge(actual, budget, tokenizer));
+}
+
+export async function writeSvg(path: string, svg: string) {
   await mkdir(dirname(path), { recursive: true });
   // Replace the badge atomically without following an existing output symlink.
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, renderBudgetBadge(actual, budget, tokenizer), { flag: "wx" });
+    await writeFile(temporary, svg, { flag: "wx" });
     await rename(temporary, path);
   } finally {
     await rm(temporary, { force: true });

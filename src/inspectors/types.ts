@@ -42,6 +42,7 @@ export type InspectedServer = {
 };
 
 export type InspectorOptions = {
+  cwd?: string;
   timeoutMs: number;
   fetch?: typeof globalThis.fetch;
 };

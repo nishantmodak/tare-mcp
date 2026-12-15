@@ -1,0 +1,10 @@
+{
+  "$schema": "../../tare.schema.json",
+  "tokenizer": "claude",
+  "profiles": {
+    "standard": { "config": "standard.json", "budget": 600 },
+    "readOnly": { "config": "read-only.json", "budget": 400 },
+    "codeMode": { "config": "code-mode.json", "budget": 300 },
+    "codeModeReadOnly": { "config": "code-mode-read-only.json", "budget": 300 }
+  }
+}

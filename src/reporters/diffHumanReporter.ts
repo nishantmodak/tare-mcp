@@ -341,6 +341,7 @@ function tokenValue(
 }
 
 function thresholdLabel(flag: string, tokenizer: DiffTokenizer): string {
+  if (flag === "--max-token-increase-percent") return "%";
   if (flag === "--max-token-increase") {
     return tokenizer === "openai" ? "OpenAI cl100k tokens" : "Claude tokens";
   }
@@ -357,7 +358,7 @@ function thresholdLabel(flag: string, tokenizer: DiffTokenizer): string {
 }
 
 function formatNumber(value: number): string {
-  return Math.round(value).toLocaleString("en-US");
+  return Number.isInteger(value) ? value.toLocaleString("en-US") : String(value);
 }
 
 function formatSignedNumber(value: number): string {
