@@ -12,7 +12,7 @@ import {
 } from "./analysis/compare.js";
 import { loadProfile } from "./api/loadProfile.js";
 import { inspectionFailures } from "./analysis/inspectionFailures.js";
-import { analyzeServers, measureProfile } from "./analysis/analyze.js";
+import { analyzeServers, measureProfile, type ProfileCache } from "./analysis/analyze.js";
 import type { TareReport } from "./analysis/types.js";
 import { discoverConfigs, discoverProjectConfigs } from "./discovery/discoverConfigs.js";
 import { discoverSessionServers, mergeSessionServers } from "./discovery/discoverSessionServers.js";
@@ -151,7 +151,8 @@ async function inspectServer(
 async function inspectConfigs(
   discovered: { paths: string[]; warnings: string[] },
   options: CliOptions,
-  mode: "analyze" | "explain" | "compare" | "compareExplain"
+  mode: "analyze" | "explain" | "compare" | "compareExplain",
+  cache?: ProfileCache
 ): Promise<TareReport> {
   const parsedConfigs = await Promise.all(
     discovered.paths.map((configPath) => parseConfigFile(configPath))
@@ -186,11 +187,12 @@ async function inspectConfigs(
     process.env.TARE_CLAUDE_TOKENIZER === "api" || process.env.TARE_CLAUDE_TOKENIZER === "local"
       ? process.env.TARE_CLAUDE_TOKENIZER
       : undefined;
+  const claudeTokenizerMode = envClaudeTokenizer ?? options.claudeTokenizer;
   const analyze = comparing ? measureProfile : analyzeServers;
   const report = await analyze(
     allInspectedServers,
     new TokenEstimator({
-      claudeTokenizerMode: envClaudeTokenizer ?? options.claudeTokenizer,
+      claudeTokenizerMode,
       anthropicApiKey: process.env.ANTHROPIC_API_KEY,
       anthropicModel: process.env.TARE_ANTHROPIC_MODEL,
       anthropicDisabled: process.env.TARE_DISABLE_ANTHROPIC_TOKEN_API === "1",
@@ -203,7 +205,8 @@ async function inspectConfigs(
       configFiles: discovered.paths.length,
       staticOnly: options.noExec,
       warnings
-    }
+    },
+    claudeTokenizerMode === "local" ? cache : undefined
   );
   // Token warnings are emitted while payloads are counted.
   // Append them after analysis so JSON/human reports include opt-in API fallback notices.
@@ -233,10 +236,11 @@ async function runCompare(
   if (!files.live && options.claudeTokenizer === "api") {
     throw new UsageError("Offline comparison uses saved estimates or local token counts.");
   }
+  const cache: ProfileCache = new Map();
   const read = async (profile: Profile, name: string) => {
     const path = expandHome(name);
     return files.live
-      ? inspectConfigs({ paths: [path], warnings: [] }, options, "compare")
+      ? inspectConfigs({ paths: [path], warnings: [] }, options, "compare", cache)
       : loadProfile(path, options.json ? profileLabels[profile] : undefined);
   };
   const reports: ProfileInputs<TareReport> = { standard: await read("standard", files.standard) };
@@ -340,6 +344,10 @@ async function runDiff(
       tokenizer
     });
 
+    const totals = report.summary.estimatedTokens;
+    const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
+    if (options.maxTokenIncreasePercent !== undefined && !totals.base[key] && totals.delta[key] > 0)
+      throw new UsageError("Percentage growth requires a positive baseline.");
     report.thresholds = evaluateDiffThresholds(report, {
       maxTokenIncreasePercent: options.maxTokenIncreasePercent,
       maxTokenIncrease: options.maxTokenIncrease,
@@ -476,11 +484,13 @@ export function createProgram(): Command {
         throw new UsageError("Saved reports use their original estimates.");
       const tokenizer =
         program.getOptionValueSource("tokenizer") === "cli" ? options.tokenizer : undefined;
+      const cache: ProfileCache = new Map();
       process.exitCode = await runCheck({ ...options, ...flags, tokenizer }, (file, tokenizer) =>
         inspectConfigs(
           { paths: [file], warnings: [] },
           { ...options, strict: true, json: true, tokenizer },
-          flags.explain ? "compareExplain" : "compare"
+          flags.explain ? "compareExplain" : "compare",
+          cache
         )
       );
     });

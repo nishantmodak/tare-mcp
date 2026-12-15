@@ -40,10 +40,11 @@ function render(raw) {
       throw new Error("Invalid row");
     seen.add(label);
     const delta = count(p.tokens) - count(p.base);
+    const percent = p.base ? ` (${signed(Math.round((delta * 1000) / p.base) / 10)}%)` : "";
     const budget = p.budget === undefined ? undefined : count(p.budget);
     changed ||= delta !== 0 || p.changes.length > 0;
     lines.push(
-      `| ${label} | ${fmt(count(p.tools))} | ${fmt(p.base)} | ${fmt(p.tokens)} | ${signed(delta)} | ${budget === undefined ? "—" : fmt(budget)} | ${budget === undefined ? "—" : fmt(budget - p.tokens)} | ${p.failed ? "Failed" : "Passed"} |`
+      `| ${label} | ${fmt(count(p.tools))} | ${fmt(p.base)} | ${fmt(p.tokens)} | ${signed(delta)}${percent} | ${budget === undefined ? "—" : fmt(budget)} | ${budget === undefined ? "—" : fmt(budget - p.tokens)} | ${p.failed ? "Failed" : "Passed"} |`
     );
     if (p.changes.length) details.push("", `**${label}** · largest changes`, "");
     for (const row of p.changes.slice(0, 5)) {

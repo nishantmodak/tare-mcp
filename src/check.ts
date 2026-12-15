@@ -171,6 +171,8 @@ async function collect(
 }
 
 export async function runCheck(opts: CheckOptions, inspect: Inspect) {
+  if (opts.snapshot && !opts.snapshot.endsWith(".json"))
+    throw new Error("Use a new .json snapshot path.");
   const config = await loadConfig(opts.config);
   if (opts.tokenizer) config.tokenizer = opts.tokenizer;
   if (opts.baseline && opts.baseDirectory)
@@ -216,7 +218,6 @@ export async function runCheck(opts: CheckOptions, inspect: Inspect) {
   if (snapshotOnly)
     result.warnings.push("Snapshot creation only. Regression limits were not evaluated.");
   if (opts.snapshot) {
-    if (!opts.snapshot.endsWith(".json")) throw new Error("Use a new .json snapshot path.");
     if (result.profiles.every((p) => !p.reason))
       await writeFile(opts.snapshot, JSON.stringify({ schemaVersion: 1, reports: head }) + "\n", {
         flag: "wx",

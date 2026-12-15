@@ -50,6 +50,7 @@ export type { AttributedMcpToolInput, McpToolInput, MeasureToolsOptions } from "
 export type { DiffReportsOptions } from "./diff/diffReports.js";
 export type { DiffHumanReporterOptions } from "./reporters/diffHumanReporter.js";
 export type {
+  CostChange,
   DiffOverlapCluster,
   DiffServer,
   DiffServerChange,

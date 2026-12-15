@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" width="350" height="120" font-family="Verdana,sans-serif" font-size="12" fill="white"><title>tare-mcp · Claude token budgets</title>
+<rect width="350" height="23" fill="#0f172a"/><text x="10" y="16">tare-mcp · Claude token budgets</text>
+<g transform="translate(0 24)"><rect width="350" height="23" fill="#1d2939"/><rect x="182" width="168" height="23" fill="#08775d"/><text x="10" y="16">Standard</text><text x="266" y="16" text-anchor="middle">535 / 600</text></g>
+<g transform="translate(0 48)"><rect width="350" height="23" fill="#1d2939"/><rect x="182" width="168" height="23" fill="#08775d"/><text x="10" y="16">Standard + read-only</text><text x="266" y="16" text-anchor="middle">346 / 400</text></g>
+<g transform="translate(0 72)"><rect width="350" height="23" fill="#1d2939"/><rect x="182" width="168" height="23" fill="#08775d"/><text x="10" y="16">Code mode</text><text x="266" y="16" text-anchor="middle">240 / 300</text></g>
+<g transform="translate(0 96)"><rect width="350" height="23" fill="#1d2939"/><rect x="182" width="168" height="23" fill="#08775d"/><text x="10" y="16">Code mode + read-only</text><text x="266" y="16" text-anchor="middle">247 / 300</text></g>
+</svg>

@@ -1,6 +1,8 @@
 import { readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { measureProfile, type ProfileCache } from "../analysis/analyze.js";
+import { TokenEstimator } from "../tokens/countTokens.js";
 import { z } from "zod";
 import { checkProfiles } from "../check.js";
 import { configSchema, profileFiles } from "../config.js";
@@ -141,4 +143,36 @@ it("keeps small nested fields beyond the top three and reconciles changes for bo
   const legacy = diffReports(a, b, { basePath: "a", headPath: "b", explain: true });
   expect(legacy.warnings.join(" ")).toContain("Partial attribution");
   expect(legacy.changes!.some((c) => c.path === "/inputSchema")).toBe(true);
+});
+
+it("reuses only identical measurements while still reading changed live definitions", async () => {
+  const estimator = new TokenEstimator({ claudeTokenizerMode: "local" });
+  const spy = vi.spyOn(estimator, "count");
+  const cache: ProfileCache = new Map();
+  const run = (description: string) =>
+    measureProfile(
+      [
+        {
+          name: "s",
+          sourceConfigPath: "a",
+          transport: "stdio",
+          inspectionMode: "live",
+          confidence: "high",
+          warnings: [],
+          toolDefinitions: [{ name: "t", inputSchema: {}, description }]
+        }
+      ],
+      estimator,
+      { configFiles: 1, staticOnly: false, explain: true },
+      cache
+    );
+  const first = await run("same");
+  const again = await run("same");
+  expect(again.servers).toEqual(first.servers);
+  expect(spy).toHaveBeenCalledTimes(3); // Two metadata counts and one tool.
+  const changed = await run("different ".repeat(50));
+  expect(spy).toHaveBeenCalledTimes(5);
+  expect(changed.summary.estimatedTokens.claude).toBeGreaterThan(
+    first.summary.estimatedTokens.claude
+  );
 });

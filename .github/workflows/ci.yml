@@ -136,4 +136,4 @@ jobs:
         run: |
           jq -e --arg base "$EXPECTED_BASE" '.passed and (.profiles | length == 4) and all(.profiles[]; .baseProvenance.revision == $base and .headroom >= 0)' "$REPORT"
           jq -e '(.profiles | length == 4) and .profiles[0].budget == 600' <<< "$COMMENT_DATA"
-          grep -q 'Code mode + read-only' examples/profiles/profiles.svg
+          git diff --exit-code -- examples/profiles/profiles.svg
