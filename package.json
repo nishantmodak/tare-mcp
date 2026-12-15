@@ -1,6 +1,6 @@
 {
   "name": "tare-mcp",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Local-first CLI for analyzing MCP context weight and tool ambiguity.",
   "license": "MIT",
   "type": "module",
@@ -27,6 +27,7 @@
   "files": [
     "dist",
     "examples",
+    "tare.schema.json",
     "CHANGELOG.md",
     "README.md",
     "LICENSE"
