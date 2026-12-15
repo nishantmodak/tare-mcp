@@ -1,3 +1,5 @@
+import type { ClientContext } from "./clientContext.js";
+import type { RepeatedGuidance } from "./repeatedGuidance.js";
 import type { Optimization } from "./recommendations.js";
 import type { ToolBreakdown } from "./explain.js";
 import type { Confidence, InspectionMode, ReportTransportKind } from "../inspectors/types.js";
@@ -63,6 +65,7 @@ export type TareReport = {
   servers: Array<{
     name: string;
     sourceConfigPath: string;
+    clientContexts?: ClientContext[];
     transport: ReportTransportKind;
     command?: string;
     args?: string[];
@@ -88,6 +91,7 @@ export type TareReport = {
   }>;
   overlapClusters: OverlapCluster[];
   optimizations?: Optimization[];
+  repeatedGuidance?: RepeatedGuidance[];
   recommendations: Array<{
     type: string;
     message: string;

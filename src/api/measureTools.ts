@@ -19,6 +19,19 @@ export async function measureTools(
 
   const tokenWarnings: string[] = [];
   const inspectedServers = inspectedServersFromTools(tools, normalizedOptions.serverName);
+  const instructions = normalizedOptions.serverInstructions;
+  if (instructions !== undefined) {
+    if (
+      !instructions ||
+      typeof instructions !== "object" ||
+      Array.isArray(instructions) ||
+      Object.values(instructions).some((text) => text !== null && typeof text !== "string")
+    )
+      throw new Error("Expected serverInstructions to map server names to strings or null.");
+    for (const server of inspectedServers) {
+      if (Object.hasOwn(instructions, server.name)) server.instructions = instructions[server.name];
+    }
+  }
   const report = await analyzeServers(
     inspectedServers,
     new TokenEstimator({
@@ -30,6 +43,7 @@ export async function measureTools(
     }),
     {
       explain: normalizedOptions.explain,
+      clientOptions: normalizedOptions.clientOptions,
       configFiles: 0,
       staticOnly: false,
       inspectionMode: "programmatic"

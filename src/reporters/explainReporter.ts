@@ -1,3 +1,4 @@
+import { contextLines } from "./clientReporter.js";
 import type { ToolBreakdown } from "../analysis/explain.js";
 import type { TareReport } from "../analysis/types.js";
 import { displayText } from "./displayText.js";
@@ -40,6 +41,7 @@ export function renderExplanation(
     "",
     `~${format(total)} total = ${format(toolTokens)} in tool definitions + ${format(total - toolTokens)} in server metadata`
   ];
+  lines.push(...contextLines(report));
   for (const warning of report.warnings) lines.push(`Warning: ${warning}`);
   if (report.summary.insufficientServers) {
     lines.push(`Incomplete inspection. Static metadata cannot explain tool definitions.`);
@@ -88,6 +90,39 @@ export function renderExplanation(
     }
   }
   const ids = new Set(selected.map((tool) => tool.id));
+  const passage = (s: string) =>
+    process.env.CI || process.env.GITHUB_ACTIONS
+      ? ""
+      : "  " + JSON.stringify(s.length <= 240 ? s : s.slice(0, 237) + "...");
+  const duplicates =
+    report.repeatedGuidance?.filter(
+      (item) =>
+        (!options.tool && options.top === undefined) ||
+        ids.has(JSON.stringify([item.server, item.tool]))
+    ) ?? [];
+  if (duplicates.length) {
+    const displayed = duplicates.slice(0, options.top ?? 5);
+    lines.push("", `Repeated guidance (local ${label} estimates, review before editing)`);
+    for (const item of displayed) {
+      lines.push(
+        `  ${item.server}.${item.tool}  ${format(item.before[key])} → ${format(item.after[key])} (~${item.estimatedSavings[key]} fewer tokens)`
+      );
+      for (const m of item.matches.slice(0, 3)) {
+        lines.push(
+          `    Retained ${m.toolPath}${passage(m.toolPassage)}`,
+          `    Simulated removal from ${m.parameterPath}${passage(m.parameterPassage)}`
+        );
+      }
+      if (item.matches.length > 3)
+        lines.push(`    ${item.matches.length - 3} more matches in --json.`);
+    }
+    const savings = duplicates.reduce((sum, d) => sum + d.estimatedSavings[key], 0);
+    lines.push(
+      duplicates.length === 1
+        ? "  Check that tool selection and arguments still work."
+        : `  Potential savings across ${duplicates.length} tools ~${format(savings)} tokens. Check that tool selection and arguments still work.`
+    );
+  }
   const suggestions =
     report.optimizations?.filter((item) => ids.has(JSON.stringify([item.server, item.tool]))) ?? [];
   if (suggestions.length) {

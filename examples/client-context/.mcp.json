@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "issues": { "command": "node", "args": ["./server.mjs"] }
+  }
+}

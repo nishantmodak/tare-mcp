@@ -14,6 +14,57 @@ type CliResult = {
 describe("tare-mcp analyze CLI", () => {
   const live = { command: process.execPath, args: [fixturePath("fakeStdioServer.mjs")] };
 
+  it("compares clients once, honors settings and keeps the catalog budget independent", async () => {
+    const home = await tempDir();
+    try {
+      const secret = "private instruction text";
+      await writeConfig(home.path, { live: { ...live, env: { FAKE_MCP_INSTRUCTIONS: secret } } });
+      const r = await runCli(
+        ["compare-clients", "--strict", "--json", "--budget", "1"],
+        home.path,
+        { CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "7" }
+      );
+      expect(r.code).toBe(1);
+      const report = JSON.parse(r.stdout);
+      expect(report.metadata.strictFailures).toEqual([]);
+      expect(report.metadata.budgetExceeded).toBe(true);
+      expect(report.servers[0].clientContexts).toHaveLength(4);
+      expect(report.servers[0].clientContexts[2].initialInstructionLength).toBe(7);
+      expect(r.stdout + r.stderr).not.toContain(secret);
+      const explain = await runCli(
+        ["explain", "--strict", "--client", "claude-code", "--claude-limit", "10"],
+        home.path,
+        { CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "7" }
+      );
+      expect(explain.code).toBe(0);
+      expect(explain.stdout).toContain("Instructions 10 of 24");
+      expect(explain.stdout).not.toContain("Codex");
+      const offline = await runCli(["compare-clients", "--no-exec"], home.path);
+      expect(offline.stdout).toContain("initial unknown");
+    } finally {
+      await home.cleanup();
+    }
+  }, 20000);
+
+  it("rejects invalid client settings before launching servers", async () => {
+    const home = await tempDir();
+    try {
+      const marker = path.join(home.path, "unexpected.pid");
+      await writeConfig(home.path, { live: { ...live, env: { FAKE_MCP_PID_FILE: marker } } });
+      for (const args of [
+        ["explain", "--client", "bad"],
+        ["compare-clients", "--claude-limit", "0"],
+        ["explain", "--claude-limit", "20"],
+        ["explain", "--client", "codex", "--claude-code-version", "2.1.290"]
+      ]) {
+        expect((await runCli(args, home.path)).code).toBe(1);
+      }
+      expect(await readMaybe(marker)).toBeUndefined();
+    } finally {
+      await home.cleanup();
+    }
+  }, 15000);
+
   it("only launches supplied configs with compare --live and ignores ambient config", async () => {
     const home = await tempDir();
     try {

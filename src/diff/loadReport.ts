@@ -1,3 +1,5 @@
+import { clientContextSchema } from "../analysis/clientContext.js";
+import { repeatedGuidanceSchema } from "../analysis/repeatedGuidance.js";
 import { z } from "zod";
 import type { TareReport } from "../analysis/types.js";
 import { readUtf8 } from "../utils/fs.js";
@@ -93,6 +95,7 @@ export const TareReportSchema: z.ZodType<TareReport> = z
         .object({
           name: z.string(),
           sourceConfigPath: z.string(),
+          clientContexts: z.array(clientContextSchema).optional(),
           transport: z.enum(["stdio", "streamable-http", "sse", "programmatic", "unknown"]),
           command: z.string().optional(),
           args: z.array(z.string()).optional(),
@@ -122,6 +125,7 @@ export const TareReportSchema: z.ZodType<TareReport> = z
         .passthrough()
     ),
     overlapClusters: z.array(OverlapClusterSchema),
+    repeatedGuidance: z.array(repeatedGuidanceSchema).optional(),
     optimizations: z
       .array(
         z.object({

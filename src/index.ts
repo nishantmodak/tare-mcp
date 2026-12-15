@@ -33,6 +33,7 @@ export {
 export { TokenEstimator } from "./tokens/countTokens.js";
 export { OpenAICl100kCounter } from "./tokens/openaiCl100kCounter.js";
 export { LocalClaudeEstimator } from "./tokens/claudeEstimator.js";
+export { renderClientComparison } from "./reporters/clientReporter.js";
 export { renderHumanReport, renderBudgetFailure } from "./reporters/humanReporter.js";
 export { renderJsonReport } from "./reporters/jsonReporter.js";
 export { loadReport, TareReportSchema, ReportLoadError } from "./diff/loadReport.js";
@@ -44,6 +45,8 @@ export {
 } from "./reporters/diffHumanReporter.js";
 export { renderDiffJsonReport } from "./reporters/diffJsonReporter.js";
 
+export type { ClientContext, ClientOptions, ClientSelection } from "./analysis/clientContext.js";
+export type { RepeatedGuidance } from "./analysis/repeatedGuidance.js";
 export type { ToolBreakdown } from "./analysis/explain.js";
 export type { TareReport, OverlapCluster, AnalyzedTool } from "./analysis/types.js";
 export type { AttributedMcpToolInput, McpToolInput, MeasureToolsOptions } from "./api/types.js";

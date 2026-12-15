@@ -41,6 +41,18 @@ jobs:
       - run: pnpm run format:check
       - run: pnpm build
 
+      - name: Check client estimates and repeated guidance on a live stdio server
+        working-directory: examples/client-context
+        run: |
+          node ../../dist/cli.js explain --client all --strict --json > "$RUNNER_TEMP/client-report.json"
+          jq -e '
+            .summary.estimatedTokens.claude == 169 and
+            .repeatedGuidance[0].estimatedSavings.claude == 14 and
+            (.servers[0].clientContexts |
+             length == 4 and .[1].initialInstructionLength == 30 and
+             .[2].initialInstructionLength == 4096 and .[2].instructionLength == 6191)
+          ' "$RUNNER_TEMP/client-report.json"
+
       - name: Compare all four example catalogs
         working-directory: examples/profiles
         run: |
