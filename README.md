@@ -46,7 +46,7 @@ Last9 MCP Server v0.25.0 exposed 89 tools by default and three in read-only Code
 | [GitHub Action](#github-action) | [PR comments](#publish-one-comment-per-pull-request) · [Inputs](#action-inputs) · [Outputs](#action-outputs) · [Badges](#token-budget-badge) · [Troubleshooting](#troubleshooting) |
 | [Node.js API](#using-tare-mcp-in-your-agent) | [MCP clients](#measure-an-existing-mcp-connection) · [Compare catalogs](#compare-in-memory-catalogs) · [Diff reports](#compare-saved-inspections) |
 | [Claude Code hook](#claude-code-hook) | [OTLP settings](#environment-variables) |
-| [Accuracy](#accuracy) | [Privacy](#privacy) · [Upgrading](#upgrading) · [Performance](#measure-performance) · [Roadmap](#roadmap) |
+| [Accuracy](#accuracy) | [Model counts](#count-a-model-request) · [Privacy](#privacy) · [Upgrading](#upgrading) · [Performance](#measure-performance) · [Roadmap](#roadmap) |
 
 ## Try the MCP Budget Allocator
 
@@ -151,11 +151,12 @@ Use `--client all` with `explain` to see both clients alongside the field breakd
 
 ### Try both clients
 
-In an empty directory, run the bundled example. It needs no credentials or model access.
+Run this example from the root of the 0.9.1 checkout. It needs no credentials.
 
 ```bash
-npm install --no-save --ignore-scripts tare-mcp@0.9.0
-cd node_modules/tare-mcp/examples/client-context
+pnpm install --frozen-lockfile
+pnpm build
+cd examples/client-context
 node ../../dist/cli.js explain --strict --client all
 ```
 
@@ -163,14 +164,14 @@ The catalog costs about 169 Claude tokens. The example server also sends 6,191 c
 
 | Scenario | Initial instructions | Estimated initial tokens, including any direct tools |
 | --- | --- | ---: |
-| Codex CLI 0.177.4, direct | All 6,191 characters | 1,327 |
-| Codex CLI 0.177.4, deferred | First line only, full instructions on a match | 6 |
+| Codex CLI 0.177.4, direct | All 6,191 characters | 1,328 |
+| Codex CLI 0.177.4, deferred | First line only, full instructions on a match | 7 |
 | Claude Code 2.1.296, direct | First 4,096 characters | 995 |
-| Claude Code 2.1.296, deferred | First 4,096 characters | 889 |
+| Claude Code 2.1.296, deferred | First 4,096 characters | 892 |
 
-The six tokens cover the Codex preview alone. Tare estimates server text and tool definitions, excluding client framing, other servers, the system prompt and task traffic. It counts names, descriptions and input schemas in a simplified client format. It omits output schemas, annotations and connection details from these projections. A zero means no modeled content. When the instructions are unknown, the initial total is unavailable.
+In deferred mode the Codex preview costs six tokens and the server name adds one. For Claude Code, 889 tokens cover the clipped instructions and three cover the tool name. Tare uses the server name as a proxy for a Codex namespace and joins Claude Code tool names with newlines. Actual prefixes and wrappers depend on the client.
 
-These are local estimates. Tare uses cl100k as a proxy for Codex. For Claude it multiplies the cl100k estimate by 1.1 and rounds up per payload. Compare loading modes within a client. Tare doesn't observe a model session or measure billing. Catalog budgets, badges and diffs still use the original [catalog estimates](#accuracy).
+Direct definitions include names, descriptions and input schemas. These local projections omit output schemas, annotations, connection details and client framing. Unknown instructions leave the initial total unavailable. Tare uses `o200k_base` for Codex unless you select `cl100k_base` or `openai`, and the [legacy heuristic](#accuracy) for Claude Code. Compare loading modes within a client. To measure task usage you need a trace of the tools actually retrieved, results, code, retries and other messages.
 
 ### Instruction limits
 
@@ -286,12 +287,13 @@ jq '.summary | {tools, estimatedTokens}' report.json
   "tools": 2,
   "estimatedTokens": {
     "claude": 339,
-    "openaiCl100k": 307
+    "openaiCl100k": 307,
+    "openaiO200k": 305
   }
 }
 ```
 
-Keep the full report for `diff`. In CI, check the command's exit status before using the totals. An inspection can write JSON and still exit with code 1 if it exceeds the budget or fails a strict check.
+The new `openaiO200k` field appears in 0.9.1. The pinned 0.9.0 example prints the other two counts. Keep the full report for `diff`. In CI, check the command's exit status before using the totals. An inspection can write JSON and still exit with code 1 if it exceeds the budget or fails a strict check.
 
 ### PR regression checks
 
@@ -312,7 +314,7 @@ npx tare-mcp diff --strict --explain --markdown before.json after.json \
 Either limit can fail the check. Growth of exactly 500 tokens on a baseline of 10,000 passes both. The same increase on 8,000 fails the percentage limit. Growth from zero to a positive total has no defined percentage.
 
 - Use `--max-tool-increase` and `--max-server-increase` for net growth. `--max-overlap-increase` limits newly added overlap clusters.
-- `--tokenizer openai` selects cl100k for the comparison. `--json` preserves full paths and the complete change list. Use `--base` and `--head` instead of positional arguments if you prefer.
+- `--tokenizer openai` selects cl100k for the comparison. Use `--tokenizer o200k_base` with two 0.9.1 reports for o200k. `--json` preserves full paths and the complete change list. Use `--base` and `--head` instead of positional arguments if you prefer.
 - `diff` exits with 0 on success, 1 on a threshold failure and 2 for invalid reports or diff arguments. Omit `--strict` for reports from `measureTools()`.
 - `diff` takes two inspection reports. A [multi-profile snapshot](#try-the-four-profile-example) belongs to `check --baseline`.
 
@@ -395,7 +397,7 @@ Both code modes list two tools. The read-only version costs seven more tokens he
 ### Reading the comparison
 
 - Use `--strict` for live configs or saved live reports. Raw snapshots and programmatic reports cannot pass this check.
-- Use `--budget 40000` to check every supplied profile, including standard. Equality passes. Select `--tokenizer openai` for cl100k or omit it for Claude.
+- Use `--budget 40000` to check every supplied profile, including standard. Equality passes. Select `--tokenizer openai` for cl100k, `--tokenizer o200k_base` for o200k in 0.9.1, or omit it for the Claude heuristic.
 - Use `--json` for a comparison with `passed` and `profiles[]`. Each row includes the profile, tool count, tokens, signed delta and percentage relative to standard, budget result and any failure reason. Negative values mean a reduction. Keep the original reports for `tare-mcp diff`.
 
 Every server must return tools. Warnings, duplicate tools, partial inspections and inconsistent reports fail the comparison. An incomplete row has no token total. When the standard measurement is incomplete, Tare suppresses deltas from standard. A budget failure still shows the measurement.
@@ -638,7 +640,7 @@ All inputs are optional. With no inputs, the Action checks that the project expo
 | `code-mode-read-only` | Unset | Read-only code mode profile |
 | `explain` | `false` | Show ranked suggestions for an inspection or field changes in a configured check. Unavailable with `compare` |
 | `budget` | Unset | Maximum estimated tokens. A count equal to the budget passes |
-| `tokenizer` | Policy or `claude` | Overrides the policy. Use `openai` for cl100k estimates |
+| `tokenizer` | Policy or `claude` | Overrides the policy. In 0.9.1 use `o200k_base` or `cl100k_base`. `openai` retains cl100k |
 | `timeout` | `5000` | Milliseconds allowed per live server |
 | `badge` | Unset | Output path ending in `.svg`. Requires a budget for each profile. Unavailable with `compare` |
 | `baseline` | Unset | Inspection JSON, or a snapshot path or `auto` for configured checks |
@@ -830,18 +832,25 @@ console.log(renderDiffMarkdown(diff));
 
 For multiple profiles, pass a parsed policy and two objects keyed by profile name to `checkProfiles(policy, currentReports, baseReports, true)`. Each value is a complete live report. The final argument enables field changes. Use `renderCheck(result)` for Markdown or `renderProfileBadge(result)` for an SVG when every profile has a budget. See [profile settings](#set-limits-in-tareconfigjson).
 
-### Optional Claude API counting
+### Count a model request in Node.js
 
-`measureTools` counts locally by default. It doesn't discover configs or start servers. The following option sends tool definitions and server metadata to Anthropic's token counting API.
+`measureTools` works offline, even if your environment contains API keys. To send the tool definitions to a provider, pass `countModel` explicitly.
 
 ```ts
-const apiReport = await measureTools(tools, {
-  claudeTokenizerMode: "api",
-  anthropicApiKey: process.env.ANTHROPIC_API_KEY
+const report = await measureTools(tools, {
+  tokenizer: "o200k_base",
+  budget: 40000,
+  countModel: {
+    provider: "openai",
+    model: "gpt-5.4",
+    apiKey: process.env.OPENAI_API_KEY!
+  }
 });
+console.log(report.summary.estimatedTokens.openaiO200k, report.metadata.budgetExceeded);
+console.log(report.modelCount?.toolTokens);
 ```
 
-Check `apiReport.warnings` and `apiReport.provenance` before comparing results. See [accuracy](#accuracy) for the scope of the estimates.
+For Anthropic use `provider: "anthropic"`, a Claude model ID and your Anthropic key. Use `countModelTools(tools, { provider, model, apiKey })` for just the provider measurement. Both calls reject on failure. The older `claudeTokenizerMode: "api"` with `anthropicApiKey` still counts text messages and can fall back to local estimates. See [what each mode sends](#count-a-model-request).
 
 ## Claude Code hook
 
@@ -880,7 +889,7 @@ The hook runs live inspection and counts locally. It can send up to three record
 | `mcp.tool_surface.budget_exceeded`  | WARN     | When `TARE_HOOK_BUDGET` is set and exceeded |
 | `mcp.tool_surface.overlap_detected` | WARN     | When overlap clusters exist                 |
 
-Records include the session ID when available. Overlap events include cluster labels. Without an endpoint, the hook skips inspection. Export failures go to stderr and don't block the turn.
+The surface event includes `tokens_claude`, `tokens_openai_cl100k` and, in 0.9.1, `tokens_openai_o200k`. Hook budgets still use the Claude estimate. Records include the session ID when available. Overlap events include cluster labels. Without an endpoint, the hook skips inspection. Export failures go to stderr and don't block the turn.
 
 ### Environment variables
 
@@ -893,24 +902,46 @@ Records include the session ID when available. Overlap events include cluster la
 
 ## Accuracy
 
-The catalog estimate covers tool definitions and server metadata. It also flags similar tools on different servers.
+### Choose a catalog budget
 
-Tare counts each tool and the server metadata separately with cl100k. For the default Claude estimate, it multiplies each count by 1.1 and rounds up. Model formatting can differ. Neither estimate includes runtime discovery, generated code, tool results, retries or server instructions.
+A catalog is the part of the server you can compare on every commit. Tare sorts JSON keys, uses two-space indentation, and counts each tool and each server's metadata separately. Tool payloads include the server name, transport, name, description, input and output schemas, annotations and metadata when present. Server metadata can include the launch command, arguments or URL host. Instructions and task traffic are excluded.
 
-Choose which estimate to display and enforce with `--tokenizer claude` or `--tokenizer openai`. `--claude-tokenizer api` changes how Tare obtains the Claude count.
+| `--tokenizer` or policy `tokenizer` | JSON field in `estimatedTokens` | What the number means |
+| --- | --- | --- |
+| `o200k_base` | `openaiO200k` | Local text count shown by default for OpenAI and used for Codex projections |
+| `cl100k_base` or `openai` | `openaiCl100k` | Local text count used by older OpenAI budgets |
+| `claude` (default budget) | `claude` | Legacy heuristic, `ceil(cl100k × 1.1)` per payload |
 
-That mode requires `ANTHROPIC_API_KEY`. It sends tool definitions and server metadata, including command arguments, to Anthropic's `POST /v1/messages/count_tokens` endpoint. Offline profile comparison always stays local.
+In 0.9.1, plain `tare-mcp` shows both encodings and the Claude estimate together. **Catalog size** counts the text Tare serializes. Using that number to predict a model’s context usage is a heuristic. The **Claude heuristic** adds another assumption by scaling a different tokenizer’s count. `--tokenizer` picks the metric for ranking, thresholds and badges. Pin the Tare version and use the same config, tools and tokenizer on both revisions. Field costs allocate the whole tool count across its parts, so rounding can affect a small field.
 
-The CLI reads these settings from the environment. An explicit `TARE_CLAUDE_TOKENIZER` takes precedence over the flag.
+[OpenAI's tokenizer map](https://github.com/openai/tiktoken/blob/main/tiktoken/model.py) assigns `o200k_base` to GPT-4o, GPT-4.1 and GPT-5 prefixes and `cl100k_base` to GPT-4 and GPT-3.5 Turbo. Other encodings exist. A prefix match cannot confirm the encoding of every model or Codex session. Local counts measure the serialized text. [Request formatting and tool overhead](https://developers.openai.com/api/docs/guides/token-counting) depend on the model.
 
-| Variable                           | Values         | Default             | Description                                     |
-| ---------------------------------- | -------------- | ------------------- | ----------------------------------------------- |
-| `ANTHROPIC_API_KEY`                | string         | —                   | Required for `--claude-tokenizer api`           |
-| `TARE_CLAUDE_TOKENIZER`            | `local`, `api` | `local`             | Override `--claude-tokenizer` via env           |
-| `TARE_ANTHROPIC_MODEL`             | model ID       | `claude-sonnet-4-6` | Model used for API-backed token counting        |
-| `TARE_DISABLE_ANTHROPIC_TOKEN_API` | `1`            | unset               | Disable API-backed counting even when requested |
+There is no validated fixed conversion from cl100k to current Claude models. [Anthropic's older offline tokenizer](https://github.com/anthropics/anthropic-tokenizer-typescript) predates Claude 3. [Anthropic documents tokenizer changes](https://platform.claude.com/docs/en/build-with-claude/token-counting) even between Claude generations. Keep the heuristic for an existing trend line. Use the model endpoint when the distinction matters.
 
-Field weighting stays local even with the API enabled. If the API is unavailable, Tare warns and falls back to a local estimate. Strict checks fail on the warning.
+### Count a model request
+
+**0.9.1 is unreleased.** From a built checkout, run these commands in `examples/live-stdio`. Choose one provider and set its key privately. Leaving out `--count-model` keeps token counting local unless you enabled the legacy API mode.
+
+```bash
+# OPENAI_API_KEY
+node ../../dist/cli.js --strict --count-model openai:gpt-5.4
+
+# ANTHROPIC_API_KEY
+node ../../dist/cli.js --strict --count-model anthropic:claude-sonnet-4-6 --json
+```
+
+Tare sends “Describe the available tools.” twice to the selected counting endpoint, first alone, then with all tools from the live project. It subtracts `baselineTokens` from `inputTokens`. The difference, `modelCount.toolTokens`, includes the extra request framing. No model response is generated. Tare skips global configs and cached sessions and requires a complete inspection, unique provider-compatible tool names and object input schemas. Errors stop the measurement.
+
+- [OpenAI Responses input tokens](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count/) receives function names, descriptions and `parameters` with `strict: false`. Tare maps `outputSchema` to `output_schema` assuming JSON returned in a string. `modelCount.outputSchemas` records how many it sent. A client returning content arrays may omit those schemas.
+- [Anthropic Messages count_tokens](https://platform.claude.com/docs/en/api/messages/count_tokens) receives names, descriptions and `input_schema`. Custom tool definitions omit MCP output schemas. Tare records the number in `modelCount.omittedOutputSchemas`. [Tool prompts](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview) can add model-dependent overhead. Anthropic describes its count as an estimate and may include system tokens that are free of charge.
+
+These requests exclude server instructions, launch arguments, headers from MCP configs, annotations, tool metadata and results. Review descriptions, schemas, defaults and examples before sending them. `TARE_DISABLE_OPENAI_TOKEN_API=1` or `TARE_DISABLE_ANTHROPIC_TOKEN_API=1` blocks the corresponding provider.
+
+This measures a direct request. [OpenAI tool search](https://developers.openai.com/api/docs/guides/tools-tool-search) and [Claude Code tool search](https://code.claude.com/docs/en/mcp#tool-search-for-mcp-server-authors) can defer definitions. Use [compare-clients](#what-does-the-client-load) to estimate initial context. A saved `diff` shows an advisory `modelChange` only for matching providers, model IDs and counting methods. Pin a model snapshot where available. An alias can change over time. Provider deltas never drive the local catalog check.
+
+**Legacy Claude API mode.** `--claude-tokenizer api` uses `ANTHROPIC_API_KEY` to send each serialized tool and server metadata payload, including command arguments, as a separate user message. It changes the Claude budget metric. `TARE_ANTHROPIC_MODEL` defaults to `claude-sonnet-4-6`. `TARE_CLAUDE_TOKENIZER=local` or `api` overrides the CLI mode. A failed request warns and falls back locally. Check `provenance.claude` for API, mixed or local results. Strict checks reject warnings. Use this mode separately from `--count-model`.
+
+In the [synthetic benchmark](scripts/tokens/README.md), adding two large output schemas grew the local o200k catalog from 355 to 5,039 tokens. GPT-5.4 reported 142 additional input tokens with either catalog. A larger catalog can still pass through a client or model without a corresponding increase in input tokens. Use the local count for a repeatable budget and the provider result to check how a particular request is counted.
 
 ## Privacy
 
@@ -919,6 +950,20 @@ Only inspect trusted projects live. Strict mode checks the results and does not 
 ## Upgrading
 
 [0.9.0 release notes](https://github.com/nishantmodak/tare-mcp/releases/tag/v0.9.0) · [Changelog](https://github.com/nishantmodak/tare-mcp/blob/main/CHANGELOG.md) · [Release checklist](https://github.com/nishantmodak/tare-mcp/blob/main/docs/releasing.md)
+
+### Moving from 0.8 or 0.9.0 to 0.9.1
+
+- **Keep your budget.** Existing `claude` and `openai` policies retain their local counts. The Action forces local counting for live inspections. If you relied on `TARE_CLAUDE_TOKENIZER=api` in the Action, run that legacy check separately with the CLI. Saved reports retain their recorded provenance.
+- **Switch to o200k.** Regenerate base and head with the same build. Run `explain --strict --json` for a single catalog or `check --live --snapshot base.json` for profiles. Review the new totals before setting limits, then select `--tokenizer o200k_base`, `"tokenizer": "o200k_base"` in a policy or `tokenizer: o200k_base` in the updated Action. Both reports need o200k counts. A missing count fails the comparison. The published 0.9.0 Action cannot select this metric.
+- **Reading JSON.** Schema version 1 adds optional `openaiO200k` counts and provenance, `modelCount` and deferred name costs. Keep reading `openaiCl100k` for old dashboards. Re-run `compare-clients` to pick up the new Codex proxy and deferred name estimates.
+
+Try a complete policy in the built checkout. The second run compares the same servers, so each PR delta should be zero.
+
+```bash
+cd examples/profiles
+node ../../dist/cli.js check --live --config tare.o200k.config.json --snapshot base.json
+node ../../dist/cli.js check --live --config tare.o200k.config.json --baseline base.json
+```
 
 ### Upgrade from 0.8.0
 

@@ -1,3 +1,5 @@
+import { countModelTools, validateProvider, type ProviderOptions } from "./tokens/provider.js";
+import { tokenizers } from "./tokens/metrics.js";
 import { clientOptionsSchema, type ClientOptions } from "./analysis/clientContext.js";
 import { renderClientComparison } from "./reporters/clientReporter.js";
 import { compatibleCounts } from "./diff/costChanges.js";
@@ -49,12 +51,13 @@ import { VERSION } from "./version.js";
 import { runHook } from "./hook/hookCommand.js";
 
 const CliOptionsSchema = z.object({
+  countModel: z.string().optional(),
   noExec: z.boolean().default(false),
   strict: z.boolean().default(false),
   badge: z.string().min(1).optional(),
   timeout: z.coerce.number().int().positive().default(5000),
   budget: z.coerce.number().int().positive().optional(),
-  tokenizer: z.enum(["claude", "openai"]).default("claude"),
+  tokenizer: z.enum(tokenizers).default("claude"),
   json: z.boolean().default(false),
   claudeTokenizer: z.enum(["local", "api"]).default("local")
 });
@@ -73,7 +76,7 @@ const DiffOptionsSchema = z.object({
   maxToolIncrease: z.coerce.number().int().nonnegative().optional(),
   maxServerIncrease: z.coerce.number().int().nonnegative().optional(),
   maxOverlapIncrease: z.coerce.number().int().nonnegative().optional(),
-  tokenizer: z.enum(["claude", "openai"]).default("claude")
+  tokenizer: z.enum(tokenizers).default("claude")
 });
 
 type DiffOptions = z.infer<typeof DiffOptionsSchema>;
@@ -165,6 +168,26 @@ async function inspectConfigs(
   mode: "analyze" | "explain" | "compare" | "compareExplain",
   cache?: ProfileCache
 ): Promise<TareReport> {
+  let provider: ProviderOptions | undefined;
+  if (options.countModel !== undefined) {
+    const match = /^(openai|anthropic):(.+)$/.exec(options.countModel);
+    if (!match || options.noExec || mode.startsWith("compare"))
+      throw new UsageError(
+        "Use --count-model openai:MODEL or anthropic:MODEL with live project inspection."
+      );
+    if (options.claudeTokenizer === "api" || process.env.TARE_CLAUDE_TOKENIZER === "api")
+      throw new UsageError("Choose either --count-model or legacy Claude API counting.");
+    const vendor = match[1] === "openai" ? "openai" : "anthropic";
+    const env = vendor === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+    const apiKey = process.env[env];
+    if (!apiKey) throw new UsageError("--count-model requires " + env + ".");
+    provider = validateProvider({
+      provider: vendor,
+      model: match[2],
+      apiKey,
+      timeoutMs: options.timeout
+    });
+  }
   const parsedConfigs =
     "config" in discovered
       ? [discovered.config]
@@ -178,7 +201,7 @@ async function inspectConfigs(
     .flatMap((config) => config.servers)
     .filter((server) => !server.disabled);
   const comparing = mode === "compare" || mode === "compareExplain";
-  const requireComplete = options.strict || comparing;
+  const requireComplete = options.strict || comparing || !!provider;
   if (requireComplete && new Set(servers.map((server) => server.name)).size !== servers.length) {
     warnings.push("Duplicate enabled server names across project configs.");
   }
@@ -228,6 +251,14 @@ async function inspectConfigs(
   // Token warnings are emitted while payloads are counted.
   // Append them after analysis so JSON/human reports include opt-in API fallback notices.
   report.warnings.push(...tokenWarnings);
+  if (provider) {
+    if (inspectionFailures(report, { requireEveryServer: true }).length)
+      throw new Error("Native counting requires a complete live project inspection.");
+    report.modelCount = await countModelTools(
+      inspectedServers.flatMap((s) => s.toolDefinitions),
+      provider
+    );
+  }
   return report;
 }
 
@@ -316,7 +347,10 @@ async function run(
   if (options.badge && !options.badge.toLowerCase().endsWith(".svg")) {
     throw new UsageError("--badge requires an .svg output path.");
   }
-  const discovered = options.strict ? await discoverProjectConfigs() : await discoverConfigs();
+  const discovered =
+    options.strict || options.countModel !== undefined
+      ? await discoverProjectConfigs()
+      : await discoverConfigs();
   const report = await inspectConfigs(discovered, options, explain ? "explain" : "analyze");
   const failures = inspectionFailures(report);
   if (options.strict) {
@@ -344,7 +378,7 @@ async function run(
         ? renderExplanation(report, budgetTokenizer, explain)
         : clientOptions
           ? renderClientComparison(report)
-          : renderHumanReport(report)
+          : renderHumanReport(report, budgetTokenizer)
     );
     if (options.budget !== undefined && budgetExceeded) {
       process.stdout.write(renderBudgetFailure(report, options.budget, budgetTokenizer));
@@ -377,7 +411,11 @@ async function runDiff(
     ]);
     if (options.strict) {
       if (!compatibleCounts(base.report, head.report, options.tokenizer))
-        throw new UsageError("Different token counting methods.");
+        throw new UsageError(
+          options.tokenizer === "o200k_base"
+            ? "Missing or incompatible o200k_base counts. Regenerate both reports or use --tokenizer cl100k_base."
+            : "Different token counting methods."
+        );
       for (const input of [base, head]) {
         const failures = inspectionFailures(input.report);
         if (failures.length > 0) {
@@ -494,16 +532,33 @@ export function createProgram(): Command {
       ].join("\n")
     )
     .version(VERSION)
+    .hook("preAction", (_cmd, action) => {
+      if (
+        program.opts().countModel !== undefined &&
+        !["tare-mcp", "explain", "compare-clients"].includes(action.name())
+      )
+        throw new UsageError(
+          "--count-model is for inspection only. Diff, check and compare use saved or local catalog counts."
+        );
+    })
+    .option(
+      "--count-model <provider:model>",
+      "Opt in to two native counting requests with project tool names, descriptions, input schemas and (OpenAI only) output schemas for JSON strings. Use openai:MODEL or anthropic:MODEL."
+    )
     .option("--no-exec", "Static-only mode. Does not spawn MCP servers or call hosted MCP URLs.")
     .option("--strict", "Inspect project configs only. Require live tools and no warnings.")
     .option("--badge <path>", "Write an SVG token budget badge. Requires --budget.")
     .option("--timeout <ms>", "Live inspection timeout per server. Default: 5000.", "5000")
     .option("--budget <tokens>", "Fail if estimated context weight exceeds budget.")
-    .option("--tokenizer <name>", "Budget tokenizer: claude or openai. Default: claude.", "claude")
+    .option(
+      "--tokenizer <name>",
+      "Budget tokenizer: claude, o200k_base or cl100k_base (alias openai). Default: claude.",
+      "claude"
+    )
     .option("--json", "Output JSON report.")
     .option(
       "--claude-tokenizer <mode>",
-      "Claude tokenizer mode: local or api. Default: local.",
+      "Legacy Claude catalog counter: local heuristic or api text messages. Default: local.",
       "local"
     )
     .action(async (options: unknown) => {
@@ -587,7 +642,7 @@ export function createProgram(): Command {
       "after",
       [
         "",
-        "Use --tokenizer openai to rank by cl100k. The default is Claude.",
+        "Use --tokenizer o200k_base or cl100k_base to rank by encoding. The default is Claude.",
         "Use --json without a selector or --top for the complete report.",
         "Inspection flags, --strict and --budget apply to all tools."
       ].join("\n")
@@ -614,7 +669,7 @@ export function createProgram(): Command {
         "",
         "Provide a tare-mcp JSON report or complete tools/list result for each profile.",
         "Include at least one variant. Use --live for trusted configs instead.",
-        "Use --json, --tokenizer openai, --strict or --budget <tokens> for all profiles.",
+        "Use --json, --tokenizer o200k_base, --strict or --budget <tokens> for all profiles.",
         "Access labels are supplied by you. No tools are invoked to verify permissions."
       ].join("\n")
     )
@@ -643,7 +698,7 @@ export function createProgram(): Command {
     )
     .option(
       "--tokenizer <name>",
-      "Tokenizer for --max-token-increase: claude or openai. Default: claude."
+      "Tokenizer for --max-token-increase: claude, o200k_base or cl100k_base (alias openai). Default: claude."
     )
     .action(async (baseArg: string | undefined, headArg: string | undefined, options: unknown) => {
       const exitCode = await runDiff(

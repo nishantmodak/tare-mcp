@@ -1,3 +1,4 @@
+import { OpenAIO200kCounter } from "./openaiO200kCounter.js";
 import type { ClaudeTokenizerMode, DualTokenEstimate, TokenEstimate } from "./types.js";
 import { LocalClaudeEstimator } from "./claudeEstimator.js";
 import { OpenAICl100kCounter } from "./openaiCl100kCounter.js";
@@ -56,6 +57,7 @@ class PromiseQueue {
 
 export class TokenEstimator {
   private readonly cache = new TokenCache();
+  private readonly modernCounter = new OpenAIO200kCounter();
   private readonly openAiCounter = new OpenAICl100kCounter();
   private readonly anthropicQueue = new PromiseQueue(3);
   private anthropicFailureCount = 0;
@@ -81,14 +83,16 @@ export class TokenEstimator {
         : claudeTokenizerMode === "api"
           ? api
           : local,
+      openaiO200k: "o200k_base-v1",
       openaiCl100k: this.emittedCl100kWarning ? "cl100k-with-char-fallback" : "cl100k_base-v1"
     };
   }
 
-  async count(text: string): Promise<DualTokenEstimate> {
-    const openaiCl100k = await this.cache.getOrSet("openai-cl100k", text, () =>
-      this.openAiCounter.count(text)
-    );
+  async count(text: string): Promise<DualTokenEstimate & { openaiO200k: TokenEstimate }> {
+    const [openaiCl100k, openaiO200k] = await Promise.all([
+      this.cache.getOrSet("openai-cl100k", text, () => this.openAiCounter.count(text)),
+      this.cache.getOrSet("openai-o200k", text, () => this.modernCounter.count(text))
+    ]);
 
     if (openaiCl100k.warning && !this.emittedCl100kWarning) {
       this.options.onWarning?.(openaiCl100k.warning);
@@ -103,7 +107,7 @@ export class TokenEstimator {
 
     if (claude.tokenizer === "claude-api") this.usedApi = true;
     else this.usedLocal = true;
-    return { claude, openaiCl100k };
+    return { claude, openaiCl100k, openaiO200k };
   }
 
   private async countClaude(text: string, openAiEstimate: TokenEstimate): Promise<TokenEstimate> {

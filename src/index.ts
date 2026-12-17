@@ -31,6 +31,9 @@ export {
   type Optimization
 } from "./analysis/recommendations.js";
 export { TokenEstimator } from "./tokens/countTokens.js";
+export { countModelTools, type ProviderOptions, type ModelCount } from "./tokens/provider.js";
+export { OpenAIO200kCounter } from "./tokens/openaiO200kCounter.js";
+export type { TokenTotals, Tokenizer } from "./tokens/metrics.js";
 export { OpenAICl100kCounter } from "./tokens/openaiCl100kCounter.js";
 export { LocalClaudeEstimator } from "./tokens/claudeEstimator.js";
 export { renderClientComparison } from "./reporters/clientReporter.js";

@@ -40,18 +40,8 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm run format:check
       - run: pnpm build
-
-      - name: Check client estimates and repeated guidance on a live stdio server
-        working-directory: examples/client-context
-        run: |
-          node ../../dist/cli.js explain --client all --strict --json > "$RUNNER_TEMP/client-report.json"
-          jq -e '
-            .summary.estimatedTokens.claude == 169 and
-            .repeatedGuidance[0].estimatedSavings.claude == 14 and
-            (.servers[0].clientContexts |
-             length == 4 and .[1].initialInstructionLength == 30 and
-             .[2].initialInstructionLength == 4096 and .[2].instructionLength == 6191)
-          ' "$RUNNER_TEMP/client-report.json"
+      - name: Check the packed CLI and public TypeScript API against released reports
+        run: pnpm run test:package
 
       - name: Compare all four example catalogs
         working-directory: examples/profiles
@@ -124,6 +114,23 @@ jobs:
           expected=$(jq -r '.summary.estimatedTokens.openaiCl100k' examples/live-stdio/baseline.json)
           test "$TOKENS" = "$expected"
           jq -e '.passed and .tokenizer == "openai" and (.profiles | length == 2) and .profiles[1].delta == 0' "$REPORT"
+
+      - name: Check the o200k budget with the same catalog
+        id: modern
+        uses: ./
+        with:
+          working-directory: examples/live-stdio
+          baseline: baseline.json
+          tokenizer: o200k_base
+          budget: 305
+          max-token-increase: 0
+      - name: Verify o200k counts at the budget boundary
+        env:
+          TOKENS: ${{ steps.modern.outputs.tokens }}
+          REPORT: ${{ steps.modern.outputs.report }}
+        run: |
+          test "$TOKENS" = 305
+          jq -e '.provenance.openaiO200k == "o200k_base-v1" and .metadata.headroom == 0' "$REPORT"
 
       - name: Check all configured budgets against the PR base
         if: github.event_name == 'pull_request'

@@ -32,10 +32,11 @@ Only the npm publish job has GitHub OIDC permission. No `NPM_TOKEN` secret is re
    pnpm run typecheck
    pnpm run format:check
    pnpm build
+   pnpm run test:package
    npm pack --dry-run
    ```
 
-4. Install the tarball from `npm pack` in a clean directory. Check the installed CLI version and try the examples. Push the changes to the release PR and confirm both Node jobs pass.
+4. `test:package` installs the tarball in a temporary directory, compiles a strict TypeScript consumer and checks saved reports from earlier releases. See the [compatibility fixtures](../scripts/compatibility/README.md) for the expected results. Try the bundled examples, then push the changes to the release PR and confirm both Node jobs pass.
 
 ## After merge
 

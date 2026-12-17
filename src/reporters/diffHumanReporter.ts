@@ -1,3 +1,4 @@
+import { tokenLabel, tokenizerValue } from "../tokens/metrics.js";
 import pc from "picocolors";
 import { displayText } from "./displayText.js";
 import type {
@@ -44,8 +45,17 @@ export function renderDiffHumanReport(
   lines.push(`- Tools: ${formatDeltaLine(report.summary.tools)}`);
   lines.push(`- Claude tokens: ${formatTokenDeltaLine(report.summary.estimatedTokens, "claude")}`);
   lines.push(
-    `- OpenAI cl100k tokens: ${formatTokenDeltaLine(report.summary.estimatedTokens, "openai")}`
+    `- OpenAI cl100k tokens: ${formatTokenDeltaLine(report.summary.estimatedTokens, "openai")}`,
+    ...(report.summary.estimatedTokens.delta.openaiO200k === undefined
+      ? []
+      : [
+          `- OpenAI o200k tokens: ${formatTokenDeltaLine(report.summary.estimatedTokens, "o200k_base")}`
+        ])
   );
+  if (report.modelChange)
+    lines.push(
+      `- Provider tool cost (${displayText(report.modelChange.model)}, advisory): ${formatDeltaLine(report.modelChange.toolTokens)}`
+    );
   lines.push(`- Overlap clusters: ${formatDeltaLine(report.summary.overlapClusters)}`);
 
   pushServerSection(lines, "New servers", report.servers.added, options.tokenizer);
@@ -122,7 +132,7 @@ function pushServerSection(
 
   lines.push("");
   lines.push(`${title}:`);
-  const tokenizerLabel = tokenizer === "openai" ? "OpenAI cl100k" : "Claude";
+  const tokenizerLabel = tokenLabel(tokenizer);
   for (const server of servers.slice(0, 10)) {
     lines.push(
       `- ${displayText(server.name)}: ${server.toolCount} tools, ${approx(tokenValue(server.estimatedTokens, tokenizer))} ${tokenizerLabel} tokens`
@@ -144,7 +154,7 @@ function pushServerChangeSection(
     return;
   }
 
-  const tokenizerLabel = tokenizer === "openai" ? "OpenAI cl100k" : "Claude";
+  const tokenizerLabel = tokenLabel(tokenizer);
   lines.push("");
   lines.push("Largest changes to existing servers:");
   const sortedChanges = [...materialChanges].sort(
@@ -173,7 +183,7 @@ function pushToolSection(
 
   lines.push("");
   lines.push(`${title}:`);
-  const tokenizerLabel = tokenizer === "openai" ? "OpenAI cl100k" : "Claude";
+  const tokenizerLabel = tokenLabel(tokenizer);
   for (const tool of tools.slice(0, 10)) {
     lines.push(
       `- ${displayText(tool.server)}.${displayText(tool.name)}: ${approx(tokenValue(tool.estimatedTokens, tokenizer))} ${tokenizerLabel} tokens`
@@ -194,7 +204,7 @@ function pushToolChangeSection(
     return;
   }
 
-  const tokenizerLabel = tokenizer === "openai" ? "OpenAI cl100k" : "Claude";
+  const tokenizerLabel = tokenLabel(tokenizer);
   lines.push("");
   lines.push("Largest changes to existing tools:");
   const sortedChanges = [...materialChanges].sort(
@@ -337,13 +347,13 @@ function tokenValue(
   tokens: { claude: number; openaiCl100k: number },
   tokenizer: DiffTokenizer
 ): number {
-  return tokenizer === "openai" ? tokens.openaiCl100k : tokens.claude;
+  return tokenizerValue(tokens, tokenizer);
 }
 
 function thresholdLabel(flag: string, tokenizer: DiffTokenizer): string {
   if (flag === "--max-token-increase-percent") return "%";
   if (flag === "--max-token-increase") {
-    return tokenizer === "openai" ? "OpenAI cl100k tokens" : "Claude tokens";
+    return tokenLabel(tokenizer) + " tokens";
   }
 
   if (flag === "--max-server-increase") {

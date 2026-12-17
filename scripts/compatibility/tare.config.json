@@ -1,0 +1,9 @@
+{
+  "profiles": {
+    "standard": {
+      "config": "0.9.0.report.json",
+      "budget": 169,
+      "regression": { "maxTokenIncrease": 10 }
+    }
+  }
+}

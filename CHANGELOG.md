@@ -4,6 +4,13 @@ All notable changes to `tare-mcp` are documented in this file.
 
 ## Unreleased
 
+### 0.9.1
+
+- Show `o200k_base` as the local OpenAI count and Codex proxy. Choose it for budgets, profiles, badges, Action checks and diffs with `tokenizer: o200k_base`. Existing `openai` budgets keep cl100k. Existing `claude` budgets keep the local heuristic. The Action now forces local counting on live inspections.
+- Add optional `openaiO200k` totals and provenance to version 1 reports. Regenerate both sides of a comparison before enabling o200k limits. Deferred estimates now include the Codex namespace name or Claude Code tool names.
+- Use `--count-model openai:MODEL` or `--count-model anthropic:MODEL` to send tool definitions for a separate, advisory provider measurement. Review the payload and credentials guidance in the README. The older Anthropic text-message counter remains available.
+- Add synthetic catalog and tool-result benchmarks, a reference check against tiktoken and installed-package compatibility tests for 0.8 and 0.9.0.
+
 ## [0.9.0]
 
 ### Added

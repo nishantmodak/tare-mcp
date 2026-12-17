@@ -1,3 +1,4 @@
+import { tokenLabel } from "../tokens/metrics.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -29,7 +30,7 @@ function renderBudgetBadge(
   budget: number,
   tokenizer: BudgetTokenizer
 ): string {
-  const label = tokenizer === "openai" ? "OpenAI cl100k" : "Claude";
+  const label = tokenLabel(tokenizer);
   const value =
     actual === undefined
       ? "incomplete"
