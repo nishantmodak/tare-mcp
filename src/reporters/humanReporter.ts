@@ -71,19 +71,25 @@ export function renderHumanReport(
     selected === "openai" || selected === "cl100k_base" || totals.openaiO200k === undefined;
   if (selected === "o200k_base") readCount(totals, "openaiO200k");
   const method = report.provenance?.claude;
+  const heuristic = method === "local-cl100k-1.1-v1";
   const claude = method?.startsWith("api:")
     ? "API text messages · " + method.slice(4)
     : method?.startsWith("mixed:")
       ? "mixed API and local"
-      : method === "local-cl100k-1.1-v1"
-        ? "heuristic · cl100k × 1.1"
+      : heuristic
+        ? "cl100k × 1.1"
         : (method ?? "unknown counter");
   lines.push("Tool catalog including server metadata");
   lines.push(
-    `- OpenAI ${legacy ? "cl100k_base" : "o200k_base"}: ${formatNumber(legacy ? totals.openaiCl100k : totals.openaiO200k!)} tokens`
+    `- Catalog size (${legacy ? "cl100k_base" : "o200k_base"}): ${formatNumber(legacy ? totals.openaiCl100k : totals.openaiO200k!)} tokens`
   );
-  lines.push(`- Claude estimate (${displayText(claude)}): ${approx(totals.claude)} tokens`);
-  lines.push("Client loading and task traffic can change actual usage.", ...modelLines(report));
+  lines.push(
+    `- Claude ${heuristic ? "heuristic" : "estimate"} (${displayText(claude)}): ${approx(totals.claude)} tokens`
+  );
+  lines.push(
+    "Model formatting, client loading and task traffic can change actual usage.",
+    ...modelLines(report)
+  );
   lines.push("");
   const key = tokenKey(selected);
   const label = tokenLabel(selected);

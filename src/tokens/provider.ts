@@ -129,9 +129,11 @@ export async function countInput(options: ProviderOptions, body: Record<string, 
   }
   const why = controller.signal.aborted
     ? "timeout"
-    : status
-      ? "HTTP " + status + " or invalid input_tokens"
-      : "network error";
+    : status === undefined
+      ? "network error"
+      : status >= 200 && status < 300
+        ? "invalid input_tokens"
+        : "HTTP " + status;
   throw new Error(`${p} input token count failed (${why}). No local substitution was made.`);
 }
 

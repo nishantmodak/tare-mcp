@@ -912,7 +912,7 @@ A catalog is the part of the server you can compare on every commit. Tare sorts 
 | `cl100k_base` or `openai` | `openaiCl100k` | Local text count used by older OpenAI budgets |
 | `claude` (default budget) | `claude` | Legacy heuristic, `ceil(cl100k × 1.1)` per payload |
 
-A fresh report includes all three. `--tokenizer` picks the metric for ranking, thresholds and badges. Pin the Tare version and use the same config, tools and tokenizer on both revisions. Field costs allocate the whole tool count across its parts, so rounding can affect a small field.
+A fresh report includes all three. **Catalog size** counts the text Tare serializes. Using that number to predict a model’s context usage is a heuristic. The **Claude heuristic** adds another assumption by scaling a different tokenizer’s count. `--tokenizer` picks the metric for ranking, thresholds and badges. Pin the Tare version and use the same config, tools and tokenizer on both revisions. Field costs allocate the whole tool count across its parts, so rounding can affect a small field.
 
 [OpenAI's tokenizer map](https://github.com/openai/tiktoken/blob/main/tiktoken/model.py) assigns `o200k_base` to GPT-4o, GPT-4.1 and GPT-5 prefixes and `cl100k_base` to GPT-4 and GPT-3.5 Turbo. Other encodings exist. A prefix match cannot confirm the encoding of every model or Codex session. Local counts measure the serialized text. [Request formatting and tool overhead](https://developers.openai.com/api/docs/guides/token-counting) depend on the model.
 
@@ -941,7 +941,7 @@ This measures a direct request. [OpenAI tool search](https://developers.openai.c
 
 **Legacy Claude API mode.** `--claude-tokenizer api` uses `ANTHROPIC_API_KEY` to send each serialized tool and server metadata payload, including command arguments, as a separate user message. It changes the Claude budget metric. `TARE_ANTHROPIC_MODEL` defaults to `claude-sonnet-4-6`. `TARE_CLAUDE_TOKENIZER=local` or `api` overrides the CLI mode. A failed request warns and falls back locally. Check `provenance.claude` for API, mixed or local results. Strict checks reject warnings. Use this mode separately from `--count-model`.
 
-The [benchmark](scripts/tokens/README.md) includes offline results and instructions for measuring provider error on synthetic catalogs and tool results.
+In the [synthetic benchmark](scripts/tokens/README.md), adding two large output schemas grew the local o200k catalog from 355 to 5,039 tokens. GPT-5.4 reported 142 additional input tokens with either catalog. A larger catalog can still pass through a client or model without a corresponding increase in input tokens. Use the local count for a repeatable budget and the provider result to check how a particular request is counted.
 
 ## Privacy
 

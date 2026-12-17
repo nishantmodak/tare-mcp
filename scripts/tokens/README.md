@@ -39,7 +39,44 @@ node --import tsx scripts/tokens/bench.ts --samples | python scripts/tokens/refe
 | cl100k_base | 347 | 0 | 0 | 0% | 0% |
 | o200k_base | 347 | 0 | 0 | 0% | 0% |
 
-Samples include metadata, individual tools, both providers' serialized definitions, the placeholder and results. They include repeated text. Each comparison uses `encode_ordinary` on exactly the same text. This checks the local encoders only. **No provider was queried for these results.** Provider error, including Claude heuristic error, is unmeasured. Offline JSON keeps `reference`, `errors` and `summary` null.
+Samples include metadata, individual tools, both providers' serialized definitions, the placeholder and results. They include repeated text. Each comparison uses `encode_ordinary` on exactly the same text. This checks the local encoders only. Offline JSON keeps `reference`, `errors` and `summary` null.
+
+## Provider results
+
+Measured on 2026-12-17 with the fixtures and counting code at `9962156`. In each fixture table, the provider delta is the number of additional input tokens returned by the endpoint. The other columns show the absolute difference in tokens and the absolute percentage error. The model IDs are the IDs sent in the request. Provider behavior can change.
+
+### GPT-5.4 (`gpt-5.4`)
+
+The o200k count matched the provider on the four result changes. For the six catalogs, the median absolute percentage error was 170.7%. Even serializing the projected definitions on their own gave a median error of 152.2%.
+
+Adding two 80-field output schemas changed the o200k catalog by 4,684 tokens. Tare sent the schemas in `output_schema`. The [input token endpoint](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count/) reported the same 142-token increment for both requests. This observation applies to this fixture and model. It says nothing about other clients, models or billing.
+
+| Fixture | Provider delta | cl100k | o200k | Claude heuristic |
+| --- | ---: | ---: | ---: | ---: |
+| Catalog · small | 142 | 215 (151.4%) | 213 (150.0%) | 253 (178.2%) |
+| Catalog · large | 6316 | 10,701 (169.4%) | 10,601 (167.8%) | 12,503 (198.0%) |
+| Catalog · nested | 137 | 326 (238.0%) | 326 (238.0%) | 373 (272.3%) |
+| Catalog · examples | 1865 | 167 (9.0%) | 166 (8.9%) | 371 (19.9%) |
+| Catalog · outputHeavy | 142 | 4,899 (3,450.0%) | 4,897 (3,448.6%) | 5,405 (3,806.3%) |
+| Catalog · multilingual | 367 | 680 (185.3%) | 637 (173.6%) | 787 (214.4%) |
+| Result · json | 868 | 1 (0.1%) | 0 (0.0%) | 85 (9.8%) |
+| Result · logs | 1798 | 0 (0.0%) | 0 (0.0%) | 179 (10.0%) |
+| Result · structured | 632 | 2 (0.3%) | 0 (0.0%) | 61 (9.7%) |
+| Result · multilingual | 624 | 275 (44.1%) | 0 (0.0%) | 365 (58.5%) |
+
+| Input | Method | Median absolute | Worst absolute | Median % | Worst % |
+| --- | --- | ---: | ---: | ---: | ---: |
+| catalog | cl100k | 503.0 | 10,701 | 177.4% | 3,450.0% |
+| catalog | o200k | 481.5 | 10,601 | 170.7% | 3,448.6% |
+| catalog | Claude heuristic | 580.0 | 12,503 | 206.2% | 3,806.3% |
+| openai-definitions | cl100k | 451.0 | 9,684 | 158.8% | 3,423.9% |
+| openai-definitions | o200k | 429.5 | 9,584 | 152.2% | 3,422.5% |
+| openai-definitions | Claude heuristic | 522.5 | 11,284 | 185.0% | 3,777.5% |
+| result-delta | cl100k | 1.5 | 275 | 0.2% | 44.1% |
+| result-delta | o200k | 0.0 | 0 | 0.0% | 0.0% |
+| result-delta | Claude heuristic | 132.0 | 365 | 9.9% | 58.5% |
+
+[All fixture counts and errors](results-2026-12-17.csv) include the separate provider-definition group. The same provider delta serves as reference for both the catalog and the projected definitions. The percentages include any difference in scope between payloads.
 
 ## Optional provider comparison
 

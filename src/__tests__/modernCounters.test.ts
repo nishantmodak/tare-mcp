@@ -52,8 +52,9 @@ describe("native request measurement", () => {
     });
     expect(report.modelCount).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
-    expect(renderHumanReport(report)).toContain("heuristic");
-    expect(renderHumanReport(report)).toContain("o200k_base");
+    expect(renderHumanReport(report)).toContain("Claude heuristic (cl100k × 1.1)");
+    expect(renderHumanReport(report)).toContain("Catalog size (o200k_base)");
+    expect(renderHumanReport(report, "openai")).toContain("Catalog size (cl100k_base)");
   });
   it.each(["openai", "anthropic"] as const)(
     "counts a single %s catalog against a matched baseline",
@@ -155,7 +156,7 @@ describe("native request measurement", () => {
         )
     );
     await expect(countModelTools([tool], opts)).rejects.toThrow(
-      /^openai input token count failed \(HTTP 401[^)]*\). No local substitution was made\.$/
+      /^openai input token count failed \(HTTP 401\). No local substitution was made\.$/
     );
     await expect(countModelTools([tool], { ...opts, timeoutMs: 5 })).rejects.toThrow(
       /^openai input token count failed \(timeout\). No local substitution was made\.$/
