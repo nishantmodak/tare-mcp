@@ -53,8 +53,10 @@ describe("native request measurement", () => {
     expect(report.modelCount).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
     expect(renderHumanReport(report)).toContain("Claude heuristic (cl100k × 1.1)");
-    expect(renderHumanReport(report)).toContain("Catalog size (o200k_base)");
-    expect(renderHumanReport(report, "openai")).toContain("Catalog size (cl100k_base)");
+    const output = renderHumanReport(report);
+    expect(output).toContain(`o200k_base: ${report.summary.estimatedTokens.openaiO200k} tokens`);
+    expect(output).toContain(`cl100k_base: ${report.summary.estimatedTokens.openaiCl100k} tokens`);
+    expect(output).toContain("--count-model");
   });
   it.each(["openai", "anthropic"] as const)(
     "counts a single %s catalog against a matched baseline",
@@ -118,6 +120,7 @@ describe("native request measurement", () => {
         omittedOutputSchemas: provider === "anthropic" ? 2 : 0
       });
       expect(renderClientComparison(report)).toContain("140 additional tokens");
+      expect(renderHumanReport(report)).not.toContain("--count-model");
       const json = JSON.stringify(report);
       expect(json).not.toMatch(/private instructions|fake-secret/);
       expect(TareReportSchema.parse(JSON.parse(json)).modelCount).toEqual(report.modelCount);

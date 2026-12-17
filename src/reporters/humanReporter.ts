@@ -67,8 +67,6 @@ export function renderHumanReport(
   lines.push(`Tools exposed: ${report.summary.tools}`);
   lines.push("");
   const totals = report.summary.estimatedTokens;
-  const legacy =
-    selected === "openai" || selected === "cl100k_base" || totals.openaiO200k === undefined;
   if (selected === "o200k_base") readCount(totals, "openaiO200k");
   const method = report.provenance?.claude;
   const heuristic = method === "local-cl100k-1.1-v1";
@@ -79,17 +77,21 @@ export function renderHumanReport(
       : heuristic
         ? "cl100k × 1.1"
         : (method ?? "unknown counter");
-  lines.push("Tool catalog including server metadata");
-  lines.push(
-    `- Catalog size (${legacy ? "cl100k_base" : "o200k_base"}): ${formatNumber(legacy ? totals.openaiCl100k : totals.openaiO200k!)} tokens`
-  );
+  lines.push("MCP catalog including server metadata");
+  if (totals.openaiO200k !== undefined)
+    lines.push(`- o200k_base: ${formatNumber(totals.openaiO200k)} tokens`);
+  lines.push(`- cl100k_base: ${formatNumber(totals.openaiCl100k)} tokens`);
   lines.push(
     `- Claude ${heuristic ? "heuristic" : "estimate"} (${displayText(claude)}): ${approx(totals.claude)} tokens`
   );
-  lines.push(
-    "Model formatting, client loading and task traffic can change actual usage.",
-    ...modelLines(report)
-  );
+  if (report.modelCount) lines.push(...modelLines(report));
+  else if (!report.metadata.staticOnly && report.summary.tools && heuristic) {
+    lines.push(
+      "",
+      "Model context",
+      "Use --count-model provider:model to send tool definitions for a provider estimate."
+    );
+  }
   lines.push("");
   const key = tokenKey(selected);
   const label = tokenLabel(selected);
