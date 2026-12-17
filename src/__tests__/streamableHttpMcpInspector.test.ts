@@ -17,6 +17,33 @@ function statusFetch(status: number): typeof fetch {
 }
 
 describe("inspectStreamableHttpServer", () => {
+  it("reads instructions from the HTTP handshake without a second connection", async () => {
+    let handshakes = 0;
+    const result = await inspectStreamableHttpServer(httpServer(), {
+      timeoutMs: 2000,
+      includeInstructions: true,
+      fetch: async (_, init) => {
+        if (init?.method !== "POST") return new Response(null, { status: 405 });
+        const { method, id, params } = JSON.parse(String(init.body));
+        if (id === undefined) return new Response(null, { status: 202 });
+        if (method === "initialize") handshakes++;
+        const result =
+          method === "initialize"
+            ? {
+                protocolVersion: params.protocolVersion,
+                capabilities: { tools: {} },
+                serverInfo: { name: "fixture", version: "1" },
+                instructions: "private routing guidance"
+              }
+            : { tools: [{ name: "list", inputSchema: { type: "object" } }] };
+        return Response.json({ jsonrpc: "2.0", id, result });
+      }
+    });
+    expect(result.instructions).toBe("private routing guidance");
+    expect(result.toolDefinitions).toHaveLength(1);
+    expect(handshakes).toBe(1);
+  });
+
   it("handles hosted server auth failure gracefully", async () => {
     const result = await inspectStreamableHttpServer(
       httpServer({ headers: { Authorization: "Bearer hosted-secret-token" } }),

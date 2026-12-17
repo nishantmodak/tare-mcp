@@ -4,6 +4,19 @@ All notable changes to `tare-mcp` are documented in this file.
 
 ## Unreleased
 
+## [0.9.0]
+
+### Added
+
+- Run `tare-mcp compare-clients --strict` to see how much of a server's instructions and tool definitions Codex CLI and Claude Code could load at startup. Compare direct and deferred loading, check the first line Codex previews and find text beyond Claude Code's limits. Use `explain --client all` to include the tool breakdown.
+- `explain` now shows guidance repeated in a tool description and its input fields. Tare keeps the tool description, edits a copy of the schema and recounts the tool locally. Check the retained text is visible and test the change before editing the server.
+- Try the bundled `examples/client-context` server without credentials. In Node.js, pass `clientOptions` and `serverInstructions` to `measureTools`.
+
+### Compatibility and privacy
+
+- Budgets, badges and diffs still measure the catalog. The new estimates use Codex CLI 0.177.4 and Claude Code 2.1.296 as reference versions. Actual task usage requires a trace. Older reports load without the optional fields.
+- Server instructions stay out of reports and API token counting. Explained JSON can contain excerpts from descriptions. CI terminal output hides the excerpts and the Action summary reports only aggregate savings.
+
 ## [0.8.0]
 
 ### Added

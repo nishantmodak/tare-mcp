@@ -1,3 +1,9 @@
+import {
+  clientOptionsSchema,
+  estimateClientContexts,
+  type ClientOptions
+} from "./clientContext.js";
+import { repeatedGuidance, type RepeatedGuidance } from "./repeatedGuidance.js";
 import { VERSION } from "../version.js";
 import type { InspectedServer, ToolContextPayload } from "../inspectors/types.js";
 import { stableStringify } from "../utils/stableJson.js";
@@ -18,6 +24,7 @@ export type ProfileCache = Map<
 >;
 
 export type AnalyzeOptions = {
+  clientOptions?: ClientOptions;
   explain?: boolean;
   tokenizer?: "claude" | "openai";
   configFiles: number;
@@ -84,6 +91,8 @@ async function analyze(
   mode: "full" | "comparison",
   cache?: ProfileCache
 ): Promise<TareReport> {
+  const clients = options.clientOptions && clientOptionsSchema.parse(options.clientOptions);
+  const duplicates: RepeatedGuidance[] = [];
   const liveToolsForOverlap: AnalyzedTool[] = [];
   const warnings = [...(options.warnings ?? [])];
   const analyzedServers: TareReport["servers"] = [];
@@ -114,6 +123,20 @@ async function analyze(
             ? { breakdown: await explainTool(payload, estimatedTokens, options.tokenizer) }
             : {})
         };
+        if (
+          mode === "full" &&
+          measurement.breakdown &&
+          tool.description &&
+          !estimates.openaiCl100k.warning
+        ) {
+          const match = await repeatedGuidance(
+            payload,
+            text,
+            measurement.breakdown.sections,
+            estimatedTokens.openaiCl100k
+          );
+          if (match) duplicates.push(match);
+        }
         if (!estimates.openaiCl100k.warning && cache && cache.size < 4096)
           cache.set(key, measurement);
       }
@@ -147,6 +170,7 @@ async function analyze(
     analyzedServers.push({
       name: server.name,
       sourceConfigPath: server.sourceConfigPath,
+      ...(clients ? { clientContexts: await estimateClientContexts(server, clients) } : {}),
       transport: server.transport,
       command: server.command,
       args: server.args,
@@ -221,6 +245,10 @@ async function analyze(
   report.overlapClusters = new OverlapDetector().detect(liveToolsForOverlap);
   report.recommendations = buildRecommendations(report);
   if (options.explain) {
+    const key = options.tokenizer === "openai" ? "openaiCl100k" : "claude";
+    report.repeatedGuidance = duplicates.sort(
+      (a, b) => b.estimatedSavings[key] - a.estimatedSavings[key]
+    );
     report.optimizations = rankOptimizations(report, options.tokenizer);
     report.metadata.optimizationTokenizer = options.tokenizer ?? "claude";
   }

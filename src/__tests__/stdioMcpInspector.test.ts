@@ -16,6 +16,16 @@ function stdioServer(overrides: Partial<NormalizedServer> = {}): NormalizedServe
 }
 
 describe("inspectStdioServer", () => {
+  it("captures initialize instructions only on request", async () => {
+    const server = stdioServer({ env: { FAKE_MCP_INSTRUCTIONS: "private routing guidance" } });
+    expect(await inspectStdioServer(server, { timeoutMs: 3000 })).not.toHaveProperty(
+      "instructions"
+    );
+    const result = await inspectStdioServer(server, { timeoutMs: 3000, includeInstructions: true });
+    expect(result.instructions).toBe("private routing guidance");
+    expect(result.toolDefinitions).toHaveLength(2);
+  });
+
   it("collects tools/list pagination across multiple pages", async () => {
     const result = await inspectStdioServer(stdioServer(), { timeoutMs: 2000 });
 

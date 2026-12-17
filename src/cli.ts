@@ -1,3 +1,5 @@
+import { clientOptionsSchema, type ClientOptions } from "./analysis/clientContext.js";
+import { renderClientComparison } from "./reporters/clientReporter.js";
 import { compatibleCounts } from "./diff/costChanges.js";
 import { renderDiffMarkdown, renderCostChanges } from "./reporters/markdown.js";
 import { runCheck } from "./check.js";
@@ -57,7 +59,7 @@ const CliOptionsSchema = z.object({
   claudeTokenizer: z.enum(["local", "api"]).default("local")
 });
 
-type CliOptions = z.infer<typeof CliOptionsSchema>;
+type CliOptions = z.infer<typeof CliOptionsSchema> & { clientOptions?: ClientOptions };
 
 const DiffOptionsSchema = z.object({
   explain: z.boolean().default(false),
@@ -131,13 +133,21 @@ async function inspectServer(
     return createStaticInspection(server);
   }
 
+  const includeInstructions = !!options.clientOptions;
   let inspected: InspectedServer;
   if (server.transport === "stdio") {
     if (!quiet) status(`Inspecting ${server.name} via stdio...`);
-    inspected = await inspectStdioServer(server, { timeoutMs: options.timeout, cwd });
+    inspected = await inspectStdioServer(server, {
+      timeoutMs: options.timeout,
+      cwd,
+      includeInstructions
+    });
   } else if (server.transport === "streamable-http" || server.transport === "http") {
     if (!quiet) status(`Inspecting ${server.name} via streamable-http...`);
-    inspected = await inspectStreamableHttpServer(server, { timeoutMs: options.timeout });
+    inspected = await inspectStreamableHttpServer(server, {
+      timeoutMs: options.timeout,
+      includeInstructions
+    });
   } else {
     inspected = createStaticInspection(server, "fallback-static-insufficient", [
       `${server.transport ?? "unknown"} transport is unsupported.`,
@@ -206,6 +216,7 @@ async function inspectConfigs(
       onWarning: (warning) => tokenWarnings.push(warning)
     }),
     {
+      clientOptions: options.clientOptions,
       explain: mode === "explain" || mode === "compareExplain",
       tokenizer: options.tokenizer,
       configFiles: parsedConfigs.length,
@@ -261,8 +272,39 @@ async function runCompare(
   return result.passed ? 0 : 1;
 }
 
-async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<number> {
-  const options = CliOptionsSchema.parse(normalizeRawOptions(rawOptions));
+type ClientFlags = { client?: string; claudeLimit?: string; claudeCodeVersion?: string };
+function clientOptions(flags: ClientFlags): ClientOptions | undefined {
+  const { client, claudeCodeVersion } = flags;
+  if (client === undefined) {
+    if (claudeCodeVersion !== undefined || flags.claudeLimit !== undefined)
+      throw new UsageError("Claude Code settings require --client.");
+    return;
+  }
+  const limit =
+    flags.claudeLimit ??
+    (client !== "codex" ? process.env.CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH : undefined);
+  const result = clientOptionsSchema.safeParse({
+    client,
+    claudeCodeVersion,
+    claudeLimit: limit === undefined ? undefined : Number(limit)
+  });
+  if (!result.success)
+    throw new UsageError(
+      "Invalid client options. Use codex, claude-code or all, a 2.1.x Claude Code version and a positive integer limit. " +
+        result.error.issues[0].message
+    );
+  return result.data;
+}
+
+async function run(
+  rawOptions: unknown,
+  explain?: ExplainOptions,
+  clientOptions?: ClientOptions
+): Promise<number> {
+  const options: CliOptions = {
+    ...CliOptionsSchema.parse(normalizeRawOptions(rawOptions)),
+    clientOptions
+  };
   if (options.json && (explain?.tool || explain?.top !== undefined)) {
     throw new UsageError(
       "JSON reports include all tools. Omit the tool selector and --top with --json."
@@ -298,7 +340,11 @@ async function run(rawOptions: unknown, explain?: ExplainOptions): Promise<numbe
     process.stdout.write(renderJsonReport(report));
   } else {
     process.stdout.write(
-      explain ? renderExplanation(report, budgetTokenizer, explain) : renderHumanReport(report)
+      explain
+        ? renderExplanation(report, budgetTokenizer, explain)
+        : clientOptions
+          ? renderClientComparison(report)
+          : renderHumanReport(report)
     );
     if (options.budget !== undefined && budgetExceeded) {
       process.stdout.write(renderBudgetFailure(report, options.budget, budgetTokenizer));
@@ -511,8 +557,29 @@ export function createProgram(): Command {
       );
     });
 
-  program
-    .command("explain")
+  const withClientOptions = (command: Command) =>
+    command
+      .option(
+        "--claude-code-version <version>",
+        "Model a Claude Code 2.1.x version (default 2.1.296)."
+      )
+      .option(
+        "--claude-limit <units>",
+        "Override both Claude Code description limits from 2.1.280."
+      );
+
+  withClientOptions(program.command("compare-clients"))
+    .description("Estimate Codex and Claude Code context from one catalog inspection.")
+    .action(async (flags: ClientFlags) => {
+      process.exitCode = await run(
+        program.opts(),
+        undefined,
+        clientOptions({ ...flags, client: "all" })
+      );
+    });
+
+  withClientOptions(program.command("explain"))
+    .option("--client <name>", "Estimate initial context for codex, claude-code or all.")
     .description("Break down per-tool token estimates by field and schema section.")
     .argument("[server.tool]", "Show a single fully qualified tool name.")
     .option("--top <n>", "Show the n largest tools. Default: 5.")
@@ -525,12 +592,12 @@ export function createProgram(): Command {
         "Inspection flags, --strict and --budget apply to all tools."
       ].join("\n")
     )
-    .action(async (tool: string | undefined, options: { top?: string }) => {
+    .action(async (tool: string | undefined, options: { top?: string } & ClientFlags) => {
       const top = options.top === undefined ? undefined : Number(options.top);
       if (top !== undefined && (!Number.isSafeInteger(top) || top < 1 || tool)) {
         throw new UsageError("Use --top with a positive integer and no tool selector.");
       }
-      process.exitCode = await run(program.opts(), { tool, top });
+      process.exitCode = await run(program.opts(), { tool, top }, clientOptions(options));
     });
 
   program

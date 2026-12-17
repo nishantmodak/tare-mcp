@@ -1,3 +1,4 @@
+import type { ClientOptions } from "../analysis/clientContext.js";
 import type { ClaudeTokenizerMode } from "../tokens/types.js";
 import type { McpToolInput } from "../inspectors/mcpTools.js";
 
@@ -9,6 +10,9 @@ export type AttributedMcpToolInput = McpToolInput & {
 
 export type MeasureToolsOptions = {
   explain?: boolean;
+  clientOptions?: ClientOptions;
+  /** Key by server name. Use null for a confirmed absence and omit unknowns. */
+  serverInstructions?: Record<string, string | null>;
   serverName?: string;
   budget?: number;
   claudeTokenizerMode?: ClaudeTokenizerMode;

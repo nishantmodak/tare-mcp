@@ -10,9 +10,15 @@ it("keeps identifiers private by default and bounds and escapes opt-in budget ad
   try {
     const tools = Array.from({ length: 4 }, (_, i) => ({
       name: `tool${i}\n::warning::@someone`,
+      description: "This private example contains repeated field guidance.",
       inputSchema: {
         type: "object",
-        properties: { "bad\u0060<path>": { description: "private ".repeat(75) } }
+        properties: {
+          "bad\u0060<path>": {
+            description:
+              "This private example contains repeated field guidance. " + "private ".repeat(75)
+          }
+        }
       }
     }));
     for (const explain of [false, true]) {
@@ -41,6 +47,7 @@ it("keeps identifiers private by default and bounds and escapes opt-in budget ad
       expect(logs).toContain("Budget exceeded");
       expect(logs).not.toMatch(/::warning::|@someone|<path>|private/);
       if (explain) {
+        expect(logs).toContain("Repeated guidance");
         expect(logs.match(/agent\.tool/g)).toHaveLength(3);
         expect(logs).toContain(`~${report.optimizations![0].estimatedTokens.openaiCl100k} tokens`);
       } else {

@@ -4,7 +4,7 @@
 [![npm](https://img.shields.io/npm/v/tare-mcp?label=npm)](https://www.npmjs.com/package/tare-mcp)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nishantmodak/tare-mcp/blob/main/LICENSE)
 
-`tare-mcp` estimates how many tokens your MCP tools use before the first tool call. When that number goes up in a PR, Tare can [point to the field that changed](#what-changed-in-this-pr).
+`tare-mcp` counts the tokens in your MCP tool catalog, estimates [what Codex and Claude Code load](#what-does-the-client-load), and shows [which field changed in a PR](#what-changed-in-this-pr).
 
 ## CLI quickstart
 
@@ -21,6 +21,7 @@ Tare lists the tools and shows what each one costs. `--strict` checks only this 
 | Section | Jump to |
 | --- | --- |
 | [MCP Budget Allocator](#try-the-mcp-budget-allocator) | [Local example](#two-tool-example) · [What changed in this PR?](#what-changed-in-this-pr) |
+| [Codex and Claude Code](#what-does-the-client-load) | [Try both clients](#try-both-clients) · [Instruction limits](#instruction-limits) · [Repeated guidance](#repeated-guidance) |
 | [CLI reference](#cli-reference) | [Config discovery](#config-discovery) · [Hosted servers](#hosted-mcp-servers) · [Strict checks](#strict-checks) |
 | [Explain tool costs](#explain-tool-costs) | [JSON reports](#json-usage) · [Diff two reports](#pr-regression-checks) · [Field attribution](#field-attribution) |
 | [Compare profiles](#compare-profiles) | [Saved catalogs](#compare-saved-catalogs-offline) · [Live comparison](#try-all-four-profiles-live) |
@@ -49,7 +50,7 @@ Paste this into Bash or Zsh. It uses a temporary directory and needs no API key.
   }
 }
 JSON
-  npx --yes tare-mcp@0.8.0 explain --strict --timeout 15000
+  npx --yes tare-mcp@0.9.0 explain --strict --timeout 15000
 )
 ```
 
@@ -70,10 +71,10 @@ The output schema accounts for **82% of the tool's cost**. The `categories` fiel
 
 ## Two-tool example
 
-The [example server](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/live-stdio) has two tools and needs no credentials. Start in an empty directory.
+The [example server](https://github.com/nishantmodak/tare-mcp/tree/v0.9.0/examples/live-stdio) has two tools and needs no credentials. Start in an empty directory.
 
 ```bash
-npm install --no-save --ignore-scripts tare-mcp@0.8.0
+npm install --no-save --ignore-scripts tare-mcp@0.9.0
 cd node_modules/tare-mcp/examples/live-stdio
 node ../../dist/cli.js explain --strict tare-live-example.summarize_text
 ```
@@ -119,6 +120,50 @@ npx tare-mcp diff --strict --explain --markdown before.json after.json
 
 `diff` reads the two reports offline. Keep them private. They can contain command arguments, local paths and tool descriptions.
 
+## What does the client load?
+
+A server can expose one small tool and send several pages of instructions when a client connects. `compare-clients` reads the instructions and the tool list in one inspection. It shows two scenarios per client. In the direct scenario every tool loads at startup. In the deferred scenario the client can look up tools later.
+
+```bash
+npx tare-mcp compare-clients --strict
+npx tare-mcp explain --strict --client codex
+npx tare-mcp explain --strict --client claude-code
+```
+
+Use `--client all` with `explain` to see both clients alongside the field breakdown. The client flag selects the estimate. Tare still reads [the usual project configs](#config-discovery). Supply a server with the same tool filters and permissions as your client.
+
+### Try both clients
+
+In an empty directory, run the bundled example. It needs no credentials or model access.
+
+```bash
+npm install --no-save --ignore-scripts tare-mcp@0.9.0
+cd node_modules/tare-mcp/examples/client-context
+node ../../dist/cli.js explain --strict --client all
+```
+
+The catalog costs about 169 Claude tokens. The example server also sends 6,191 characters of instructions. Its opening line is 30 characters long.
+
+| Scenario | Initial instructions | Estimated initial tokens, including any direct tools |
+| --- | --- | ---: |
+| Codex CLI 0.177.4, direct | All 6,191 characters | 1,327 |
+| Codex CLI 0.177.4, deferred | First line only, full instructions on a match | 6 |
+| Claude Code 2.1.296, direct | First 4,096 characters | 995 |
+| Claude Code 2.1.296, deferred | First 4,096 characters | 889 |
+
+The six tokens cover the Codex preview alone. Tare estimates server text and tool definitions, excluding client framing, other servers, the system prompt and task traffic. It counts names, descriptions and input schemas in a simplified client format. It omits output schemas, annotations and connection details from these projections. A zero means no modeled content. When the instructions are unknown, the initial total is unavailable.
+
+These are local estimates. Tare uses cl100k as a proxy for Codex. For Claude it multiplies the cl100k estimate by 1.1 and rounds up per payload. Compare loading modes within a client. Tare doesn't observe a model session or measure billing. Catalog budgets, badges and diffs still use the original [catalog estimates](#accuracy).
+
+### Instruction limits
+
+- **Codex CLI.** In the [0.177.4 deferred preview](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/context/world_state/tools.rs#L120-L153), the first trimmed line has room for 250 Unicode scalar values. Above that length, 247 remain before the ellipsis. The matched namespace can carry the full instructions. Check that the first line says when to use the server. Tare models one namespace at a time. Shared preview budgets and names-only lists can show less.
+- **Claude Code.** The [documented defaults](https://code.claude.com/docs/en/mcp#tool-search-for-mcp-server-authors) limit server instructions and upfront tool descriptions to 4,096 characters. A description retrieved through tool search can reach 16,384, while search matching uses the shorter prefix. Tare models these lengths in UTF-16 units.
+
+Model an older Claude Code version with `--claude-code-version 2.1.295`. The shorter limit was 2,048 before 2.1.296 and also applied to retrieved tools before 2.1.295. From 2.1.280, `--claude-limit 8192` overrides both limits. The CLI also reads `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` when no explicit limit is set.
+
+Use `compare-clients --strict --json` for `servers[].clientContexts[]`. Each row includes the modeled version, loading mode, counter, visible lengths and per-tool estimates. For a single deferred Codex match, count the selected definition and `matchedInstructionTokens` once for the namespace. Actual task cost depends on which tools are discovered and used.
+
 ## CLI reference
 
 Tare requests `tools/list` over stdio or Streamable HTTP. It never invokes the tools. Run `npx tare-mcp` for a one-off inspection, `npm install --save-dev tare-mcp` for a project, or `npm install --global tare-mcp` to put the command on your PATH.
@@ -126,7 +171,8 @@ Tare requests `tools/list` over stdio or Streamable HTTP. It never invokes the t
 | Command | What it reads |
 | --- | --- |
 | `tare-mcp` | Discovered project and personal configs, plus cached Claude connectors |
-| `tare-mcp explain` | The same inputs, with a per-tool breakdown |
+| `tare-mcp explain` | The same inputs, with a per-tool breakdown and a check for repeated guidance |
+| `tare-mcp compare-clients` | The same servers, including instructions from the MCP handshake |
 | `tare-mcp diff before.json after.json` | Two saved reports, offline |
 | `tare-mcp compare` | Named reports or complete `tools/list` results. Add `--live` for MCP configs |
 | `tare-mcp check` | `tare.config.json` and the reports it names. Add `--live` for MCP configs |
@@ -177,7 +223,7 @@ Tare supports stdio and Streamable HTTP. Legacy SSE endpoints fall back to an in
 
 Supply `LAST9_MCP_TOKEN` through your environment and run `npx tare-mcp --strict --timeout 10000`. The timeout is in milliseconds per server and defaults to 5,000. A missing environment variable stops the request. If the endpoint returns 401, check the token and header format.
 
-To try HTTP locally, run `pnpm install --frozen-lockfile` and `pnpm build` at the repository root. In [examples/live-streamable-http](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/live-streamable-http), start `node server.mjs`. From the same directory in a second terminal, run `node ../../dist/cli.js --strict`. See also the [stdio config](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/examples/stdio.mcp.json) and [hosted config](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/examples/streamable-http.mcp.json).
+To try HTTP locally, run `pnpm install --frozen-lockfile` and `pnpm build` at the repository root. In [examples/live-streamable-http](https://github.com/nishantmodak/tare-mcp/tree/v0.9.0/examples/live-streamable-http), start `node server.mjs`. From the same directory in a second terminal, run `node ../../dist/cli.js --strict`. See also the [stdio config](https://github.com/nishantmodak/tare-mcp/blob/v0.9.0/examples/stdio.mcp.json) and [hosted config](https://github.com/nishantmodak/tare-mcp/blob/v0.9.0/examples/streamable-http.mcp.json).
 
 ### Explain tool costs
 
@@ -191,7 +237,23 @@ Use a qualified `server.tool` name instead of `--top` to display a single tool. 
 
 The report includes per-server and per-tool estimates, warnings, overlap clusters and recommendations. Explained reports add `breakdown.fields`, up to three `breakdown.schemaContributors` per tool and the full list of `breakdown.sections` used in diffs. The three largest sections are already included in the field totals.
 
-Tare suggests at most one edit per tool. It considers descriptions, metadata and the three largest schema sections, skipping candidates under 32 estimated tokens. The number next to a suggestion is the section's **current cost**. To measure savings, make the edit and run a diff. Test that the tool still behaves as intended.
+The “Where to trim first” list shows the **current cost** of one section per tool. It considers descriptions, metadata and the three largest schema sections, skipping candidates under 32 estimated tokens.
+
+### Repeated guidance
+
+The [client example](#try-both-clients) repeats a pagination rule in the tool description and the `cursor` parameter. Here is the relevant part of `explain`.
+
+```text
+issues.search_issues  129 → 115 (~14 fewer tokens)
+  Retained /description  "Use the cursor from the previous response to retrieve the next page."
+  Simulated removal from /inputSchema/properties/cursor/description  "Use the cursor from the previous response to retrieve the next page."
+```
+
+Tare keeps the tool description, removes the matching sentences from a copy of the input schema and recounts the whole tool once. If a description becomes empty, the copy drops that field. The 14 tokens are potential savings from that specific edit. Make sure the client can see the copy you keep. Then check that the agent still selects the right tool and requests the correct page.
+
+The check looks for matching sentences or lines of at least 24 characters after collapsing whitespace and ignoring a final period. It preserves case and checks nested input fields, including fields outside the three largest sections. Paraphrases and repetition confined to one field can go undetected.
+
+`explain --json` includes `repeatedGuidance` ranked by potential savings, with both paths, excerpts of up to 240 UTF-16 units and local before/after counts. A match never fails a check. Server instructions and simulated edits stay local even with API counting enabled. Treat JSON as private. Terminal output hides excerpts when `CI` or `GITHUB_ACTIONS` is set.
 
 ### JSON usage
 
@@ -292,7 +354,7 @@ By default, comparison reads only the specified files. It never starts a server 
 
 ### Try all four profiles live
 
-From the repository root, run `pnpm install --frozen-lockfile` and `pnpm build` first. No credentials are needed. The [sample server](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/examples/profiles/server.mjs) implements catalog listing only. Its flags are specific to this example.
+From the repository root, run `pnpm install --frozen-lockfile` and `pnpm build` first. No credentials are needed. The [sample server](https://github.com/nishantmodak/tare-mcp/blob/v0.9.0/examples/profiles/server.mjs) implements catalog listing only. Its flags are specific to this example.
 
 ```bash
 cd examples/profiles
@@ -309,7 +371,7 @@ Code mode                    2        240   -295 (-55.1%)
 Code mode + read-only        2        247   -288 (-53.8%)
 ```
 
-Both code modes list two tools. The read-only version costs seven more tokens here because its description and launch arguments differ. The totals include upfront tool definitions and server metadata. Runtime discovery, execution, results and server instructions are outside this estimate. A smaller catalog alone cannot establish lower end-to-end cost or enforce read-only behavior.
+Both code modes list two tools. The read-only version costs seven more tokens here because its description and launch arguments differ. The totals include catalog tool definitions and server metadata. Runtime discovery, execution, results and server instructions are outside this estimate. A smaller catalog alone cannot establish lower end-to-end cost or enforce read-only behavior.
 
 **Use `--live` only with trusted MCP configs.** It runs commands or contacts endpoints in the files you name, skipping ambient configs and cached sessions. Use your server's own arguments, environment or endpoints to select each profile. Run from the directory where relative commands resolve. Set `--timeout <ms>` per server if needed.
 
@@ -329,7 +391,7 @@ A 40,000-token cap won't catch a read-only Code Mode catalog growing from 2,300 
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/tare.schema.json",
+  "$schema": "https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.9.0/tare.schema.json",
   "profiles": {
     "standard": { "config": ".mcp.json", "budget": 40000 },
     "codeModeReadOnly": { "config": "read-only-code.json", "budget": 3000 }
@@ -345,9 +407,9 @@ npx tare-mcp check --live
 
 Use `--live` only if you trust both configs. Without it, `check` expects saved live inspection reports.
 
-The [four-profile example](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/profiles) generates this badge.
+The [four-profile example](https://github.com/nishantmodak/tare-mcp/tree/v0.9.0/examples/profiles) generates this badge.
 
-![Example budgets for standard, read-only and both Code Mode profiles](https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/examples/profiles/profiles.svg)
+![Example budgets for standard, read-only and both Code Mode profiles](https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.9.0/examples/profiles/profiles.svg)
 
 To post the diff as a PR comment, use [the two-job workflow](#publish-one-comment-per-pull-request). The read-only job measures both revisions. The second job updates a single comment without checking out the project. If the counts stay the same and all checks pass, there's no new comment. Lowering a budget below an existing count still triggers a comment.
 
@@ -366,11 +428,11 @@ The first command records a baseline. The second highlights up to five changes p
 
 ### Set limits in tare.config.json
 
-Start with the [example policy](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/examples/profiles/tare.config.json). To limit growth too, add `regression` as shown here. Replace these sample budgets with your measured limits.
+Start with the [example policy](https://github.com/nishantmodak/tare-mcp/blob/v0.9.0/examples/profiles/tare.config.json). To limit growth too, add `regression` as shown here. Replace these sample budgets with your measured limits.
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/tare.schema.json",
+  "$schema": "https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.9.0/tare.schema.json",
   "tokenizer": "claude",
   "budget": 600,
   "regression": { "maxTokenIncrease": 50, "maxTokenIncreasePercent": 5 },
@@ -421,7 +483,7 @@ The Action always uses strict checks. Live inspection can run commands from eith
 
 Save the following workflow as `.github/workflows/tare.yml`. Run it from the project directory that contains your MCP config. Add any project-specific install or build steps before the check. Use a runner with Bash, Node.js 22.12+ and npm registry access.
 
-The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.8.0/action.yml) installs locked dependencies in its own directory and uses the CLI from the same Git revision. Pin the Action to a reviewed commit for production.
+The [composite Action](https://github.com/nishantmodak/tare-mcp/blob/v0.9.0/action.yml) installs locked dependencies in its own directory and uses the CLI from the same Git revision. Pin the Action to a reviewed commit for production.
 
 ```yaml
 name: MCP context budget
@@ -439,7 +501,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: nishantmodak/tare-mcp@v0.8.0
+      - uses: nishantmodak/tare-mcp@v0.9.0
         id: tare
         with:
           budget: 40000
@@ -454,7 +516,7 @@ A total of exactly 40,000 passes. Incomplete inspections fail even when the visi
 Replace the last step in the workflow above with this one. The example assumes you have saved one `tare-mcp --strict --json` report per profile in `.tare/`. Supply `standard` and at least one variant. Keep server names, transports and tokenizer settings consistent across profiles.
 
 ```yaml
-- uses: nishantmodak/tare-mcp@v0.8.0
+- uses: nishantmodak/tare-mcp@v0.9.0
   id: tare
   with:
     compare: "true"
@@ -468,7 +530,7 @@ Replace the last step in the workflow above with this one. The example assumes y
 
 **Saved reports are the default.** Comparison reads only the named files and starts no MCP servers. Strict mode checks report completeness and consistency. It cannot verify who produced the reports or whether they reflect the current commit. For a required CI check, generate them in a trusted job for the revision under test. For raw `tools/list` snapshots, use the [offline CLI](#compare-saved-catalogs-offline) without `--strict`.
 
-**For trusted live configs**, add `live: "true"` under `with` and point each file at an MCP config. This can run commands and contact endpoints. Use a trusted checkout and keep secrets away from untrusted pull requests. To try the [four-profile example](https://github.com/nishantmodak/tare-mcp/tree/v0.8.0/examples/profiles) in this repository, set `working-directory: examples/profiles` and `live: "true"` with the filenames above.
+**For trusted live configs**, add `live: "true"` under `with` and point each file at an MCP config. This can run commands and contact endpoints. Use a trusted checkout and keep secrets away from untrusted pull requests. To try the [four-profile example](https://github.com/nishantmodak/tare-mcp/tree/v0.9.0/examples/profiles) in this repository, set `working-directory: examples/profiles` and `live: "true"` with the filenames above.
 
 Each row in the job summary shows the change from standard. All profiles share the budget in this mode. For separate limits, switch to `config` and move the profile paths and limits into the policy file.
 
@@ -496,7 +558,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: nishantmodak/tare-mcp@v0.8.0
+      - uses: nishantmodak/tare-mcp@v0.9.0
         id: measure
         with:
           config: tare.config.json
@@ -517,7 +579,7 @@ jobs:
       pull-requests: write
     concurrency: tare-comment-${{ github.event.pull_request.number }}
     steps:
-      - uses: nishantmodak/tare-mcp/comment@v0.8.0
+      - uses: nishantmodak/tare-mcp/comment@v0.9.0
         with:
           data: ${{ needs.tare.outputs.data }}
 ```
@@ -583,7 +645,7 @@ With `config`, set all budgets and growth limits in the policy. `max-overlap-inc
 
 ### Action outputs
 
-The Action writes a GitHub job summary. The output examples assume the step has `id: tare`. In the PR workflow above, use `steps.measure.outputs` instead. In inspection mode with `explain: "true"`, the summary and logs include up to three suggestions with sanitized server names, tool names and schema paths, even when the budget fails. Leave it off for sensitive catalogs. Treat the full JSON as private because it can include descriptions, arguments, paths and other config details.
+The Action writes a GitHub job summary. The output examples assume the step has `id: tare`. In the PR workflow above, use `steps.measure.outputs` instead. In inspection mode with `explain: "true"`, the summary and logs include up to three suggestions with sanitized server names, tool names and schema paths, even when the budget fails. When guidance repeats, the summary adds the combined potential savings without the passages. Leave it off for sensitive catalogs. Treat the full JSON as private because it can include descriptions, arguments, paths and other config details.
 
 | Output | Value |
 | --- | --- |
@@ -595,7 +657,7 @@ The Action writes a GitHub job summary. The output examples assume the step has 
 
 This is the [two-tool example](#two-tool-example) with a 40,000-token budget.
 
-[![Two-tool example using 339 of 40,000 tokens](https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.8.0/examples/live-stdio/tare-budget.svg)](#two-tool-example)
+[![Two-tool example using 339 of 40,000 tokens](https://raw.githubusercontent.com/nishantmodak/tare-mcp/v0.9.0/examples/live-stdio/tare-budget.svg)](#two-tool-example)
 
 Generate your own SVG locally with the CLI or use the Action's `badge` input above. Both accept an `.svg` path and create missing parent directories.
 
@@ -630,7 +692,7 @@ The badge shows the estimated tokens and budget in green when within budget and 
 | PR base unavailable | Check the event type, `fetch-depth: 0` and the profile paths on the base revision. Build the base server with `base-setup` if needed. |
 | No comment | Check whether there was a cost change or failure. Check the publisher job condition, `comment-data` and write permission. |
 
-To reproduce a single-project check locally, run `npx --yes tare-mcp@0.8.0 --strict --budget 40000` from the same project directory. Adjust the budget to match your workflow.
+To reproduce a single-project check locally, run `npx --yes tare-mcp@0.9.0 --strict --budget 40000` from the same project directory. Adjust the budget to match your workflow.
 
 ## Using tare-mcp in your agent
 
@@ -700,6 +762,20 @@ console.log(combined.overlapClusters);
 ```
 
 An explained report includes field costs and ranked suggestions in `optimizations`. Use `rankOptimizations(report, "openai")` to rerank the retained sections by cl100k. For logging, prefer counts over full reports, which can contain descriptions and other private data.
+
+To include the client estimates, pass the instructions from initialization under the same server name used for the tools. With the connected SDK client above, use the following options.
+
+```js
+const comparison = await measureTools(tools, {
+  explain: true,
+  clientOptions: { client: "all" },
+  serverInstructions: { notes: mcpClient.getInstructions() ?? null }
+});
+console.table(comparison.servers[0].clientContexts);
+console.log(comparison.repeatedGuidance?.map(item => item.estimatedSavings));
+```
+
+Use `null` when the server sent no instructions. Omit the entry if you only have a tool list. The low-level stdio and HTTP inspectors return raw instructions only with `includeInstructions: true`. Keep those inspection objects private.
 
 ### Compare in-memory catalogs
 
@@ -800,7 +876,7 @@ Records include the session ID when available. Overlap events include cluster la
 
 ## Accuracy
 
-Tare reports the upfront cost of tool definitions and server metadata. It also flags similar tools on different servers.
+The catalog estimate covers tool definitions and server metadata. It also flags similar tools on different servers.
 
 Tare counts each tool and the server metadata separately with cl100k. For the default Claude estimate, it multiplies each count by 1.1 and rounds up. Model formatting can differ. Neither estimate includes runtime discovery, generated code, tool results, retries or server instructions.
 
@@ -825,7 +901,11 @@ Only inspect trusted projects live. Strict mode checks the results and does not 
 
 ## Upgrading
 
-[0.8.0 release notes](https://github.com/nishantmodak/tare-mcp/releases/tag/v0.8.0) · [Changelog](https://github.com/nishantmodak/tare-mcp/blob/main/CHANGELOG.md) · [Release checklist](https://github.com/nishantmodak/tare-mcp/blob/main/docs/releasing.md)
+[0.9.0 release notes](https://github.com/nishantmodak/tare-mcp/releases/tag/v0.9.0) · [Changelog](https://github.com/nishantmodak/tare-mcp/blob/main/CHANGELOG.md) · [Release checklist](https://github.com/nishantmodak/tare-mcp/blob/main/docs/releasing.md)
+
+### Upgrade from 0.8.0
+
+Existing policies and baselines still work. The new report fields are optional. Run a fresh live inspection for client estimates. Older reports lack the instructions and input schemas needed to reconstruct these results.
 
 ### Upgrade from 0.7.1
 
@@ -853,7 +933,7 @@ It warms up once, alternates execution order across nine pairs, verifies matchin
 
 ## Roadmap
 
-- Find instructions repeated in tool and parameter descriptions. Estimate the savings from removing a copy and test whether the shorter version still works.
+- Replay the same tasks before and after a proposed edit to check tool selection and argument accuracy.
 - Compare tokens per successful task across profiles, including retries.
 
 Longer-term ideas include better SSE fallback, more accurate local and API counts for Claude, HTML reports, profile generation and `tare-mcp --fix`.
