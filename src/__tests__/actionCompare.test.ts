@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { baseReport } from "./fixtures/diffReportFixtures.js";
@@ -42,6 +42,48 @@ async function check(cwd: string, inputs: Record<string, string>) {
     report: file && JSON.parse((await readMaybe(file))!)
   };
 }
+
+it("checks a released snapshot and limits the PR comment to the public comparison", async () => {
+  const tmp = await tempDir();
+  try {
+    const folder = path.join(root, "scripts/compatibility");
+    for (const name of ["0.8.0.snapshot.json", "0.9.0.report.json", "tare.config.json"]) {
+      await copyFile(path.join(folder, name), path.join(tmp.path, name));
+    }
+    const result = await check(tmp.path, {
+      COMPARE: "false",
+      STANDARD: "",
+      CODE_MODE: "",
+      TOKENIZER: "claude",
+      CONFIG: "tare.config.json",
+      BASELINE: "0.8.0.snapshot.json",
+      EXPLAIN: "true",
+      COMMENT: "true"
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.report.profiles[0]).toMatchObject({
+      baseTokens: 159,
+      tokens: 169,
+      revisionDelta: 10,
+      headroom: 0,
+      passed: true
+    });
+    expect(result.outputs).toContain("tokens=169\n");
+    const comment = JSON.parse(result.outputs.match(/^comment-data=(.+)$/m)![1]);
+    expect(comment.profiles[0]).toMatchObject({
+      base: 159,
+      tokens: 169,
+      budget: 169,
+      failed: false
+    });
+    expect(comment.profiles[0].changes[0].path).toBe("/inputSchema/properties/cursor/description");
+    expect(result.outputs + result.stdout + result.stderr).not.toMatch(
+      /Use the cursor|toolPassage|clientContexts/
+    );
+  } finally {
+    await tmp.cleanup();
+  }
+}, 15000);
 
 it("compares saved live reports, including equality and a variant over budget", async () => {
   const tmp = await tempDir();
