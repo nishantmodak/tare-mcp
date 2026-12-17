@@ -24,7 +24,7 @@ function render(raw) {
   if (raw.length > 48000) throw new Error("Oversized report");
   const { tokenizer, profiles } = JSON.parse(raw);
   if (
-    !["claude", "openai"].includes(tokenizer) ||
+    !["claude", "openai", "cl100k_base", "o200k_base"].includes(tokenizer) ||
     !Array.isArray(profiles) ||
     profiles[0]?.profile !== "standard" ||
     profiles.length > 4
@@ -32,7 +32,7 @@ function render(raw) {
     throw new Error("Invalid comparison");
   const lines = [
     marker,
-    `### tare-mcp · ${tokenizer === "claude" ? "Claude" : "OpenAI cl100k"} token estimates`,
+    `### tare-mcp · ${tokenizer === "claude" ? "Claude" : tokenizer === "o200k_base" ? "OpenAI o200k" : "OpenAI cl100k"} token estimates`,
     "",
     "| Profile | Tools | Before | After | Change | Budget | Remaining | Check |",
     "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |"

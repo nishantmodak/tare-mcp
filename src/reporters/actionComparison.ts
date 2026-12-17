@@ -1,10 +1,11 @@
+import { tokenLabel } from "../tokens/metrics.js";
 import { appendFileSync, readFileSync } from "node:fs";
 import { profileLabels, type ProfileComparison } from "../analysis/compare.js";
 import { profileChange } from "./compareReporter.js";
 
 const report: ProfileComparison = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env;
-const tokenizer = report.tokenizer === "openai" ? "OpenAI cl100k" : "Claude";
+const tokenizer = tokenLabel(report.tokenizer);
 const lines = [`### tare-mcp profile comparison · ${tokenizer}`, ""];
 if (report.budget !== undefined) {
   lines.push(`Budget per profile: **${report.budget.toLocaleString("en-US")} tokens**`, "");

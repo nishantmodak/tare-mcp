@@ -1,3 +1,4 @@
+import { tokenizers } from "./tokens/metrics.js";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -17,7 +18,7 @@ const profileSchema = z.strictObject({
 });
 export const configSchema = z.strictObject({
   $schema: z.string().optional(),
-  tokenizer: z.enum(["claude", "openai"]).optional(),
+  tokenizer: z.enum(tokenizers).optional(),
   budget: count.optional(),
   regression: regressionSchema.optional(),
   profiles: z.strictObject({

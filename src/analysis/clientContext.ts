@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { InspectedServer } from "../inspectors/types.js";
+import { OpenAIO200kCounter } from "../tokens/openaiO200kCounter.js";
 import { OpenAICl100kCounter } from "../tokens/openaiCl100kCounter.js";
 import { stableStringify } from "../utils/stableJson.js";
 
@@ -36,7 +37,9 @@ export const clientContextSchema = z.object({
   client: z.enum(["codex", "claude-code"]),
   version: z.string(),
   loading: z.enum(["direct", "deferred"]),
-  counter: z.enum(["cl100k", "cl100k × 1.1"]),
+  counter: z.enum(["cl100k", "o200k", "cl100k × 1.1"]),
+  initialToolNameTokens: count.optional(),
+  initialNamespaceTokens: count.optional(),
   unit: z.enum(["Unicode scalars", "UTF-16 units"]),
   instructions: z.enum(["unknown", "absent", "present"]),
   instructionLength: count.nullable(),
@@ -82,17 +85,20 @@ function claudeLimits(options: ClientOptions) {
 // tool results and the client's own framing. Never pass instructions to an API.
 export async function estimateClientContexts(
   server: InspectedServer,
-  options: ClientOptions
+  options: ClientOptions,
+  legacyOpenAI = false
 ): Promise<ClientContext[]> {
   const rows: ClientContext[] = [];
   const text = server.instructions;
   const known = text !== undefined;
   const source = text ?? "";
-  const local = new OpenAICl100kCounter();
+  const cl = new OpenAICl100kCounter();
+  const modern = new OpenAIO200kCounter();
   const claude = claudeLimits(options);
   for (const client of ["codex", "claude-code"] as const) {
     if (options.client !== "all" && client !== options.client) continue;
     const codex = client === "codex";
+    const local = codex && !legacyOpenAI ? modern : cl;
     const length = codex ? scalars : (s: string) => s.length;
     // Each deferred tool has the same definition as its direct counterpart
     // unless Claude Code clips that description at a different length.
@@ -112,7 +118,14 @@ export async function estimateClientContexts(
       const instructionTokens = initial === full ? fullTokens : await cost(initial);
       const limit = codex ? null : deferred ? claude.matched : claude.upfront;
       const tools: ClientContext["tools"] = deferred ? [] : directTools;
-      let initialTokens = instructionTokens;
+      // Claude Code keeps tool names available even with tool search enabled.
+      const initialToolNameTokens =
+        deferred && !codex ? await cost(server.toolDefinitions.map((t) => t.name).join("\n")) : 0;
+      // Codex advertises a namespace even if it has no description. Use the MCP
+      // server name as a proxy, excluding client-specific prefixes and wrappers.
+      const initialNamespaceTokens =
+        deferred && codex && server.toolDefinitions.length ? await cost(server.name) : 0;
+      let initialTokens = instructionTokens + initialToolNameTokens + initialNamespaceTokens;
       for (const [index, tool] of server.toolDefinitions.entries()) {
         const direct = directTools[index];
         if (
@@ -149,7 +162,9 @@ export async function estimateClientContexts(
         version: codex ? "0.177.4" : claude.version,
         loading,
         unit: codex ? "Unicode scalars" : "UTF-16 units",
-        counter: codex ? "cl100k" : "cl100k × 1.1",
+        counter: codex ? (legacyOpenAI ? "cl100k" : "o200k") : "cl100k × 1.1",
+        initialToolNameTokens,
+        initialNamespaceTokens,
         instructions: !known ? "unknown" : source ? "present" : "absent",
         instructionLength: known ? length(source) : null,
         initialInstructionLength: known ? length(initial) - (firstLine?.ellipsis ? 3 : 0) : null,

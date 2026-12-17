@@ -38,6 +38,8 @@ export function buildLogRecords(
     attr("overlap_clusters", intValue(report.overlapClusters.length)),
     attr("budget_exceeded", { boolValue: budgetExceeded })
   ];
+  const modern = report.summary.estimatedTokens.openaiO200k;
+  if (modern !== undefined) mainAttrs.push(attr("tokens_openai_o200k", intValue(modern)));
   if (budget !== undefined) {
     mainAttrs.push(attr("budget_tokens", intValue(budget)));
   }

@@ -1,18 +1,19 @@
+import { OpenAICl100kCounter } from "./openaiCl100kCounter.js";
 import type { TokenCounter, TokenEstimate } from "./types.js";
 
 export class LocalClaudeEstimator implements TokenCounter {
   constructor(private readonly openAiCount?: () => Promise<TokenEstimate>) {}
 
   async count(text: string): Promise<TokenEstimate> {
-    const openAiEstimate = await this.openAiCount?.();
+    const openAiEstimate = await (this.openAiCount?.() ?? new OpenAICl100kCounter().count(text));
 
-    if (openAiEstimate?.confidence !== "low") {
+    if (openAiEstimate.confidence !== "low") {
       return {
         tokenizer: "claude-estimate",
-        tokens: Math.ceil((openAiEstimate?.tokens ?? Math.ceil(text.length / 4)) * 1.1),
-        confidence: "medium",
+        tokens: Math.ceil(openAiEstimate.tokens * 1.1),
+        confidence: "low",
         warning:
-          "Using local Claude approximation. Use --claude-tokenizer api for API-backed token counting."
+          "Legacy cl100k × 1.1 heuristic. For a provider estimate use --count-model anthropic:MODEL."
       };
     }
 

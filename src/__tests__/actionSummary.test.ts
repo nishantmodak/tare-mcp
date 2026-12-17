@@ -21,13 +21,17 @@ it("keeps identifiers private by default and bounds and escapes opt-in budget ad
         }
       }
     }));
-    for (const explain of [false, true]) {
-      const report = await measureTools(tools, { explain });
+    for (const [explain, tokenizer] of [
+      [false, "openai"],
+      [true, "openai"],
+      [true, "o200k_base"]
+    ] as const) {
+      const report = await measureTools(tools, { explain, tokenizer });
       report.metadata.strictFailures = [];
       report.metadata.budgetExceeded = true;
       report.metadata.budgetTokens = 1;
       const input = path.join(tmp.path, "report.json");
-      const summary = path.join(tmp.path, `summary-${explain}`);
+      const summary = path.join(tmp.path, `summary-${explain}-${tokenizer}`);
       await writeFile(input, JSON.stringify(report));
       const logs = execFileSync(
         process.execPath,
@@ -35,7 +39,7 @@ it("keeps identifiers private by default and bounds and escapes opt-in budget ad
         {
           env: {
             ...process.env,
-            TARE_INPUT_TOKENIZER: "openai",
+            TARE_INPUT_TOKENIZER: tokenizer,
             GITHUB_OUTPUT: path.join(tmp.path, "outputs"),
             GITHUB_STEP_SUMMARY: summary
           },
@@ -49,7 +53,9 @@ it("keeps identifiers private by default and bounds and escapes opt-in budget ad
       if (explain) {
         expect(logs).toContain("Repeated guidance");
         expect(logs.match(/agent\.tool/g)).toHaveLength(3);
-        expect(logs).toContain(`~${report.optimizations![0].estimatedTokens.openaiCl100k} tokens`);
+        expect(logs).toContain(
+          `~${report.optimizations![0].estimatedTokens[tokenizer === "openai" ? "openaiCl100k" : "openaiO200k"]} tokens`
+        );
       } else {
         expect(logs).not.toContain("agent.tool");
       }

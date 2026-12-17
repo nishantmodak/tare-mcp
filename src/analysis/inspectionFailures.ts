@@ -77,18 +77,29 @@ function consistencyIssue({ servers, summary, metadata }: TareReport): string | 
   ) {
     return "Inconsistent tool or server counts";
   }
-  for (const key of ["claude", "openaiCl100k"] as const) {
+  for (const key of ["claude", "openaiCl100k", "openaiO200k"] as const) {
+    if (
+      key === "openaiO200k" &&
+      summary.estimatedTokens[key] === undefined &&
+      !servers.some(
+        (s) =>
+          s.estimatedTokens[key] !== undefined ||
+          s.tools.some((t) => t.estimatedTokens[key] !== undefined)
+      )
+    )
+      continue;
+
     if (
       !Number.isSafeInteger(summary.estimatedTokens[key]) ||
       servers.some(
         (s) =>
           !Number.isSafeInteger(s.estimatedTokens[key]) ||
           s.tools.some(
-            (t) => !Number.isSafeInteger(t.estimatedTokens[key]) || t.estimatedTokens[key] <= 0
+            (t) => !Number.isSafeInteger(t.estimatedTokens[key]) || t.estimatedTokens[key]! <= 0
           ) ||
-          s.tools.reduce((n, t) => n + t.estimatedTokens[key], 0) > s.estimatedTokens[key]
+          s.tools.reduce((n, t) => n + t.estimatedTokens[key]!, 0) > s.estimatedTokens[key]!
       ) ||
-      summary.estimatedTokens[key] !== servers.reduce((n, s) => n + s.estimatedTokens[key], 0)
+      summary.estimatedTokens[key] !== servers.reduce((n, s) => n + s.estimatedTokens[key]!, 0)
     ) {
       return "Inconsistent token totals";
     }

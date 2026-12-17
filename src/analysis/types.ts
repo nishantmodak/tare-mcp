@@ -1,3 +1,5 @@
+import type { ModelCount } from "../tokens/provider.js";
+import { type TokenTotals, type Tokenizer } from "../tokens/metrics.js";
 import type { ClientContext } from "./clientContext.js";
 import type { RepeatedGuidance } from "./repeatedGuidance.js";
 import type { Optimization } from "./recommendations.js";
@@ -9,10 +11,7 @@ export type AnalyzedTool = {
   name: string;
   description?: string;
   inputSchema?: unknown;
-  estimatedTokens: {
-    claude: number;
-    openaiCl100k: number;
-  };
+  estimatedTokens: TokenTotals;
   hasInputSchema: boolean;
 };
 
@@ -28,6 +27,7 @@ export type OverlapCluster = {
     estimatedTokens?: {
       claude?: number;
       openaiCl100k?: number;
+      openaiO200k?: number;
     };
   }>;
   recommendation: string;
@@ -35,30 +35,19 @@ export type OverlapCluster = {
 
 export type TareReport = {
   schemaVersion?: 1;
-  provenance?: { claude: string; openaiCl100k: string; revision?: string };
+  modelCount?: ModelCount;
+  provenance?: { claude: string; openaiCl100k: string; openaiO200k?: string; revision?: string };
   version: string;
   generatedAt: string;
   summary: {
     configFiles: number;
     servers: number;
     tools: number;
-    estimatedTokens: {
-      claude: number;
-      openaiCl100k: number;
-    };
+    estimatedTokens: TokenTotals;
     contextWindows: {
-      "64000": {
-        claude: number;
-        openaiCl100k: number;
-      };
-      "128000": {
-        claude: number;
-        openaiCl100k: number;
-      };
-      "200000": {
-        claude: number;
-        openaiCl100k: number;
-      };
+      "64000": TokenTotals;
+      "128000": TokenTotals;
+      "200000": TokenTotals;
     };
     insufficientServers: number;
   };
@@ -71,20 +60,14 @@ export type TareReport = {
     args?: string[];
     urlHost?: string;
     toolCount: number;
-    estimatedTokens: {
-      claude: number;
-      openaiCl100k: number;
-    };
+    estimatedTokens: TokenTotals;
     inspectionMode: InspectionMode;
     confidence: Confidence;
     warnings: string[];
     tools: Array<{
       name: string;
       description?: string;
-      estimatedTokens: {
-        claude: number;
-        openaiCl100k: number;
-      };
+      estimatedTokens: TokenTotals;
       hasInputSchema: boolean;
       breakdown?: ToolBreakdown;
     }>;
@@ -100,11 +83,11 @@ export type TareReport = {
   metadata: {
     staticOnly: boolean;
     inspectionMode: "live default" | "static-only" | "programmatic";
-    optimizationTokenizer?: "claude" | "openai";
+    optimizationTokenizer?: Tokenizer;
     budgetExceeded?: boolean;
     strictFailures?: string[];
     budgetTokens?: number;
     headroom?: number;
-    budgetTokenizer?: "claude" | "openai";
+    budgetTokenizer?: Tokenizer;
   };
 };

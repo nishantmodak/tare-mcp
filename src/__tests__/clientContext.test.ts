@@ -36,12 +36,14 @@ describe("client projections", () => {
       initialInstructionLength: 136,
       matchedInstructionTokens: direct.initialInstructionTokens
     });
-    expect(preview.initialTokens).toBe(preview.initialInstructionTokens);
+    expect(preview.initialNamespaceTokens).toBe(1);
+    expect(preview.initialTokens).toBe(preview.initialInstructionTokens! + 1);
     expect(direct.initialTokens).toBe(
       direct.initialInstructionTokens! + direct.tools[0].definitionTokens
     );
     expect(upfront).toMatchObject({ client: "claude-code", initialInstructionLength: 4096 });
-    expect(search.initialTokens).toBe(upfront.initialInstructionTokens);
+    expect(search.initialToolNameTokens).toBe(2);
+    expect(search.initialTokens).toBe(upfront.initialInstructionTokens! + 2);
     const json = JSON.stringify(report);
     expect(TareReportSchema.parse(JSON.parse(json)).servers[0].clientContexts).toEqual(
       report.servers[0].clientContexts
@@ -171,7 +173,7 @@ describe("repeated guidance", () => {
     ]);
     expect(finding.before).toEqual(report.servers[0].tools[0].estimatedTokens);
     expect(finding.after).toEqual(after.servers[0].tools[0].estimatedTokens);
-    expect(finding.estimatedSavings).toEqual({ claude: 14, openaiCl100k: 13 });
+    expect(finding.estimatedSavings).toEqual({ claude: 14, openaiCl100k: 13, openaiO200k: 13 });
     expect(report.metadata.budgetExceeded).toBe(true);
     expect(duplicate).toEqual(original);
     expect(TareReportSchema.parse(report).repeatedGuidance).toEqual(report.repeatedGuidance);

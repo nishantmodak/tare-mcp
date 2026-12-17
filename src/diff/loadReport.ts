@@ -1,3 +1,5 @@
+import { modelCountSchema } from "../tokens/provider.js";
+import { tokenizers } from "../tokens/metrics.js";
 import { clientContextSchema } from "../analysis/clientContext.js";
 import { repeatedGuidanceSchema } from "../analysis/repeatedGuidance.js";
 import { z } from "zod";
@@ -7,6 +9,7 @@ import { readUtf8 } from "../utils/fs.js";
 const TokenTotalsSchema = z
   .object({
     claude: z.number(),
+    openaiO200k: z.number().int().nonnegative().optional(),
     openaiCl100k: z.number()
   })
   .passthrough();
@@ -25,6 +28,7 @@ const BreakdownSchema = z.object({
       z.object({
         path: z.string(),
         estimatedTokens: TokenTotalsSchema,
+        localWeightO200k: z.number().int().nonnegative().optional(),
         localWeight: z.number().int().nonnegative().optional()
       })
     )
@@ -35,6 +39,7 @@ const BreakdownSchema = z.object({
 const OptionalTokenTotalsSchema = z
   .object({
     claude: z.number().optional(),
+    openaiO200k: z.number().int().nonnegative().optional(),
     openaiCl100k: z.number().optional()
   })
   .passthrough();
@@ -62,10 +67,12 @@ const OverlapClusterSchema = z
 export const TareReportSchema: z.ZodType<TareReport> = z
   .object({
     schemaVersion: z.literal(1).optional(),
+    modelCount: modelCountSchema.optional(),
     provenance: z
       .object({
         claude: z.string().min(1),
         openaiCl100k: z.string().min(1),
+        openaiO200k: z.literal("o200k_base-v1").optional(),
         revision: z
           .string()
           .regex(/^[0-9a-f]{40,64}$/)
@@ -150,16 +157,30 @@ export const TareReportSchema: z.ZodType<TareReport> = z
       .object({
         staticOnly: z.boolean(),
         inspectionMode: z.enum(["live default", "static-only", "programmatic"]),
-        optimizationTokenizer: z.enum(["claude", "openai"]).optional(),
+        optimizationTokenizer: z.enum(tokenizers).optional(),
         budgetExceeded: z.boolean().optional(),
         strictFailures: z.array(z.string()).optional(),
         budgetTokens: z.number().optional(),
         headroom: z.number().optional(),
-        budgetTokenizer: z.enum(["claude", "openai"]).optional()
+        budgetTokenizer: z.enum(tokenizers).optional()
       })
       .passthrough()
   })
   .passthrough()
+  .refine(
+    (r) =>
+      (r.summary.estimatedTokens.openaiO200k !== undefined) === !!r.provenance?.openaiO200k &&
+      (r.metadata.budgetTokenizer !== "o200k_base" ||
+        r.summary.estimatedTokens.openaiO200k !== undefined),
+    {
+      message: "Missing o200k_base counts or counting provenance",
+      path: ["provenance", "openaiO200k"]
+    }
+  )
+  .refine((r) => !r.modelCount || r.modelCount.tools === r.summary.tools, {
+    message: "Provider tool count differs from catalog",
+    path: ["modelCount"]
+  })
   .refine((r) => r.schemaVersion === undefined || !!r.provenance, {
     message: "Missing counting provenance",
     path: ["provenance"]

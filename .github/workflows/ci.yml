@@ -115,6 +115,23 @@ jobs:
           test "$TOKENS" = "$expected"
           jq -e '.passed and .tokenizer == "openai" and (.profiles | length == 2) and .profiles[1].delta == 0' "$REPORT"
 
+      - name: Check the o200k budget with the same catalog
+        id: modern
+        uses: ./
+        with:
+          working-directory: examples/live-stdio
+          baseline: baseline.json
+          tokenizer: o200k_base
+          budget: 305
+          max-token-increase: 0
+      - name: Verify o200k counts at the budget boundary
+        env:
+          TOKENS: ${{ steps.modern.outputs.tokens }}
+          REPORT: ${{ steps.modern.outputs.report }}
+        run: |
+          test "$TOKENS" = 305
+          jq -e '.provenance.openaiO200k == "o200k_base-v1" and .metadata.headroom == 0' "$REPORT"
+
       - name: Check all configured budgets against the PR base
         if: github.event_name == 'pull_request'
         id: policy

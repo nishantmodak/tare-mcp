@@ -1,3 +1,4 @@
+import { tokenizerValue } from "../tokens/metrics.js";
 import type { TareReport } from "../analysis/types.js";
 import type {
   DiffOverlapCluster,
@@ -12,6 +13,7 @@ import type {
   TokenDelta,
   ValueDelta
 } from "./diffTypes.js";
+import { DiffInputError } from "./diffTypes.js";
 import { compatibleCounts, costChanges } from "./costChanges.js";
 import { VERSION } from "../version.js";
 
@@ -51,6 +53,10 @@ export function diffReports(
   options: DiffReportsOptions
 ): TareDiffReport {
   const tokenizer = options.tokenizer ?? "claude";
+  if (tokenizer === "o200k_base" && !compatibleCounts(baseReport, headReport, tokenizer))
+    throw new DiffInputError(
+      "Missing or incompatible o200k_base counts. Regenerate both reports or use --tokenizer cl100k_base."
+    );
   const baseServers = new Map(baseReport.servers.map((server) => [server.name, server]));
   const headServers = new Map(headReport.servers.map((server) => [server.name, server]));
   const baseTools = buildToolMap(baseReport);
@@ -83,6 +89,26 @@ export function diffReports(
     warnings: buildWarnings(baseReport, headReport)
   };
 
+  const prior = baseReport.modelCount,
+    next = headReport.modelCount;
+  if (
+    prior &&
+    next &&
+    prior.method === next.method &&
+    prior.provider === next.provider &&
+    prior.model === next.model
+  ) {
+    report.modelChange = {
+      provider: next.provider,
+      model: next.model,
+      method: next.method,
+      toolTokens: numericDelta(prior.toolTokens, next.toolTokens)
+    };
+  } else if (prior || next) {
+    report.warnings.push(
+      "Provider comparison unavailable. Count both reports with the same provider, model and request format."
+    );
+  }
   if (!compatibleCounts(baseReport, headReport, tokenizer))
     report.warnings.push("Different token counting methods.");
   if (
@@ -232,6 +258,7 @@ function isServerChanged(change: DiffServerChange): boolean {
   return (
     change.toolCount.delta !== 0 ||
     change.estimatedTokens.delta.claude !== 0 ||
+    (change.estimatedTokens.delta.openaiO200k ?? 0) !== 0 ||
     change.estimatedTokens.delta.openaiCl100k !== 0 ||
     change.transport.changed ||
     change.sourceConfigPath.changed ||
@@ -246,6 +273,7 @@ function isServerChanged(change: DiffServerChange): boolean {
 function isToolChanged(change: DiffToolChange): boolean {
   return (
     change.estimatedTokens.delta.claude !== 0 ||
+    (change.estimatedTokens.delta.openaiO200k ?? 0) !== 0 ||
     change.estimatedTokens.delta.openaiCl100k !== 0 ||
     change.descriptionChanged ||
     change.inputSchemaPresenceChanged
@@ -333,10 +361,7 @@ export function buildDiffRecommendations(
 ): TareDiffReport["recommendations"] {
   const recommendations: TareDiffReport["recommendations"] = [];
 
-  const tokenIncrease =
-    tokenizer === "openai"
-      ? report.summary.estimatedTokens.delta.openaiCl100k
-      : report.summary.estimatedTokens.delta.claude;
+  const tokenIncrease = tokenizerValue(report.summary.estimatedTokens.delta, tokenizer);
   if (positiveIncrease(tokenIncrease) > 0) {
     recommendations.push({
       type: "budget",
@@ -383,7 +408,10 @@ function tokenDelta(base: DiffTokenTotals, head: DiffTokenTotals): TokenDelta {
     head,
     delta: {
       claude: head.claude - base.claude,
-      openaiCl100k: head.openaiCl100k - base.openaiCl100k
+      openaiCl100k: head.openaiCl100k - base.openaiCl100k,
+      ...(head.openaiO200k !== undefined && base.openaiO200k !== undefined
+        ? { openaiO200k: head.openaiO200k - base.openaiO200k }
+        : {})
     }
   };
 }
@@ -409,7 +437,7 @@ function toolKey(server: string, tool: string): string {
 }
 
 function tokenValue(tokens: DiffTokenTotals, tokenizer: DiffTokenizer): number {
-  return tokenizer === "openai" ? tokens.openaiCl100k : tokens.claude;
+  return tokenizerValue(tokens, tokenizer);
 }
 
 function positiveIncrease(value: number): number {

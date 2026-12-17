@@ -1,8 +1,16 @@
+import {
+  tokenLabel,
+  tokenKey,
+  readCount,
+  type Tokenizer,
+  tokenizerValue
+} from "../tokens/metrics.js";
+import { modelLines } from "./clientReporter.js";
 import pc from "picocolors";
 import { displayText } from "./displayText.js";
 import type { TareReport } from "../analysis/types.js";
 
-export type BudgetTokenizer = "claude" | "openai";
+export type BudgetTokenizer = Tokenizer;
 
 function formatNumber(value: number): string {
   return Math.round(value).toLocaleString("en-US");
@@ -30,12 +38,13 @@ function allTools(report: TareReport): Array<{
   );
 }
 
-export function renderHumanReport(report: TareReport): string {
+export function renderHumanReport(
+  report: TareReport,
+  selected: BudgetTokenizer = "claude"
+): string {
   const lines: string[] = [];
 
   lines.push(pc.bold("tare-mcp — MCP context weight"));
-  lines.push("");
-  lines.push("MCP made tools easy to connect. It did not make them cheap to carry.");
   lines.push("");
 
   if (report.metadata.staticOnly) {
@@ -57,24 +66,42 @@ export function renderHumanReport(report: TareReport): string {
   lines.push(`Inspection mode: ${report.metadata.inspectionMode}`);
   lines.push(`Tools exposed: ${report.summary.tools}`);
   lines.push("");
-  lines.push("Estimated context weight:");
-  lines.push(`- Claude estimate:        ${approx(report.summary.estimatedTokens.claude)} tokens`);
+  const totals = report.summary.estimatedTokens;
+  const legacy =
+    selected === "openai" || selected === "cl100k_base" || totals.openaiO200k === undefined;
+  if (selected === "o200k_base") readCount(totals, "openaiO200k");
+  const method = report.provenance?.claude;
+  const claude = method?.startsWith("api:")
+    ? "API text messages · " + method.slice(4)
+    : method?.startsWith("mixed:")
+      ? "mixed API and local"
+      : method === "local-cl100k-1.1-v1"
+        ? "heuristic · cl100k × 1.1"
+        : (method ?? "unknown counter");
+  lines.push("Tool catalog including server metadata");
   lines.push(
-    `- OpenAI cl100k estimate: ${approx(report.summary.estimatedTokens.openaiCl100k)} tokens`
+    `- OpenAI ${legacy ? "cl100k_base" : "o200k_base"}: ${formatNumber(legacy ? totals.openaiCl100k : totals.openaiO200k!)} tokens`
   );
+  lines.push(`- Claude estimate (${displayText(claude)}): ${approx(totals.claude)} tokens`);
+  lines.push("Client loading and task traffic can change actual usage.", ...modelLines(report));
   lines.push("");
-  lines.push("Context window usage:");
-  lines.push(`- 200k window: ${report.summary.contextWindows["200000"].claude}%`);
-  lines.push(`- 128k window: ${report.summary.contextWindows["128000"].claude}%`);
-  lines.push(`- 64k window: ${report.summary.contextWindows["64000"].claude}%`);
+  const key = tokenKey(selected);
+  const label = tokenLabel(selected);
+  lines.push(`Catalog as a share of context (${label} estimate)`);
+  lines.push(`- 200k window: ${readCount(report.summary.contextWindows["200000"], key)}%`);
+  lines.push(`- 128k window: ${readCount(report.summary.contextWindows["128000"], key)}%`);
+  lines.push(`- 64k window: ${readCount(report.summary.contextWindows["64000"], key)}%`);
 
   if (report.servers.length > 0) {
     lines.push("");
     lines.push("Worst servers:");
-    for (const [index, server] of report.servers.slice(0, 5).entries()) {
+    for (const [index, server] of [...report.servers]
+      .sort((a, b) => readCount(b.estimatedTokens, key) - readCount(a.estimatedTokens, key))
+      .slice(0, 5)
+      .entries()) {
       lines.push(
         `${index + 1}. ${padRight(displayText(server.name), 12)} ${padRight(
-          `${approx(server.estimatedTokens.claude)} Claude tokens`,
+          `${approx(readCount(server.estimatedTokens, key))} ${label} tokens`,
           24
         )} ${server.toolCount.toString().padStart(4)} tools`
       );
@@ -82,7 +109,7 @@ export function renderHumanReport(report: TareReport): string {
   }
 
   const tools = allTools(report).sort(
-    (a, b) => b.estimatedTokens.claude - a.estimatedTokens.claude
+    (a, b) => readCount(b.estimatedTokens, key) - readCount(a.estimatedTokens, key)
   );
   if (tools.length > 0) {
     lines.push("");
@@ -90,8 +117,8 @@ export function renderHumanReport(report: TareReport): string {
     for (const [index, tool] of tools.slice(0, 5).entries()) {
       lines.push(
         `${index + 1}. ${padRight(displayText(`${tool.server}.${tool.name}`), 34)} ${approx(
-          tool.estimatedTokens.claude
-        )} Claude tokens`
+          readCount(tool.estimatedTokens, key)
+        )} ${label} tokens`
       );
     }
   }
@@ -140,9 +167,7 @@ export function renderHumanReport(report: TareReport): string {
 }
 
 export function budgetActual(report: TareReport, tokenizer: BudgetTokenizer): number {
-  return tokenizer === "openai"
-    ? report.summary.estimatedTokens.openaiCl100k
-    : report.summary.estimatedTokens.claude;
+  return tokenizerValue(report.summary.estimatedTokens, tokenizer);
 }
 
 export function renderBudgetFailure(
@@ -151,8 +176,7 @@ export function renderBudgetFailure(
   tokenizer: BudgetTokenizer
 ): string {
   const actual = budgetActual(report, tokenizer);
-  const label =
-    tokenizer === "openai" ? "OpenAI cl100k-estimated tokens" : "Claude-estimated tokens";
+  const label = tokenLabel(tokenizer) + "-estimated tokens";
   const lines: string[] = [];
 
   lines.push("");
@@ -165,12 +189,12 @@ export function renderBudgetFailure(
   if (report.servers.length > 0) {
     lines.push("");
     lines.push("Top offenders:");
-    const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
+    const key = tokenKey(tokenizer);
     const ranked = [...report.servers].sort(
-      (a, b) => b.estimatedTokens[key] - a.estimatedTokens[key]
+      (a, b) => readCount(b.estimatedTokens, key) - readCount(a.estimatedTokens, key)
     );
     for (const [index, server] of ranked.slice(0, 3).entries()) {
-      const tokens = server.estimatedTokens[key];
+      const tokens = readCount(server.estimatedTokens, key);
       lines.push(
         `${index + 1}. ${padRight(displayText(server.name), 12)} ${approx(tokens)} tokens`
       );

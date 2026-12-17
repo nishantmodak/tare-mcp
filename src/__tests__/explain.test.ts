@@ -23,7 +23,7 @@ const tool = {
 };
 
 describe("tool explanations", () => {
-  it("preserves existing reports, reconciles both tokenizers and only exposes schema paths", async () => {
+  it("preserves existing reports, reconciles all counters and only exposes schema paths", async () => {
     const normal = await measureTools([tool], { budget: 1 });
     const report = await measureTools([tool], { explain: true, budget: 1 });
     expect(normal.servers[0].tools[0]).not.toHaveProperty("breakdown");
@@ -33,13 +33,13 @@ describe("tool explanations", () => {
     const parsed = TareReportSchema.parse(JSON.parse(JSON.stringify(report)));
     const detail = parsed.servers[0].tools[0];
     const { fields, schemaContributors } = detail.breakdown!;
-    for (const key of ["claude", "openaiCl100k"] as const) {
-      expect(Object.values(fields).every((field) => field[key] > 0)).toBe(true);
-      expect(Object.values(fields).reduce((sum, field) => sum + field[key], 0)).toBe(
+    for (const key of ["claude", "openaiCl100k", "openaiO200k"] as const) {
+      expect(Object.values(fields).every((field) => field[key]! > 0)).toBe(true);
+      expect(Object.values(fields).reduce((sum, field) => sum + field[key]!, 0)).toBe(
         detail.estimatedTokens[key]
       );
       expect(schemaContributors[0].estimatedTokens[key]).toBeLessThanOrEqual(
-        fields.inputSchema[key]
+        fields.inputSchema[key]!
       );
     }
     expect(schemaContributors).toHaveLength(3);
@@ -77,7 +77,11 @@ describe("tool explanations", () => {
     const report = await measureTools([{ name: "ping" }], { explain: true });
     const detail = report.servers[0].tools[0];
     expect(detail.breakdown?.fields.overhead).toEqual(detail.estimatedTokens);
-    expect(detail.breakdown?.fields.inputSchema).toEqual({ claude: 0, openaiCl100k: 0 });
+    expect(detail.breakdown?.fields.inputSchema).toEqual({
+      claude: 0,
+      openaiCl100k: 0,
+      openaiO200k: 0
+    });
     expect(detail.breakdown?.schemaContributors).toEqual([]);
   });
 

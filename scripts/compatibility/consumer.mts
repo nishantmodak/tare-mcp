@@ -133,19 +133,38 @@ const example = cli(
 );
 const live = tare.TareReportSchema.parse(JSON.parse(example.stdout));
 assert.equal(live.version, tare.VERSION);
-assert.deepEqual(live.summary.estimatedTokens, head.summary.estimatedTokens);
+assert.deepEqual(live.summary.estimatedTokens, {
+  ...head.summary.estimatedTokens,
+  openaiO200k: 154
+});
+const profileDir = "node_modules/tare-mcp/examples/profiles";
+const modernArgs = ["check", "--live", "--config", "tare.o200k.config.json", "--json"];
+cli([...modernArgs, "--snapshot", "base.json"], 0, profileDir);
+const modern = JSON.parse(
+  cli([...modernArgs, "--baseline", "base.json"], 0, profileDir).stdout
+) as tare.CheckResult;
+assert.equal(modern.passed, true);
+assert.deepEqual(
+  modern.profiles.map((p) => [p.tokens, p.revisionDelta]),
+  [
+    [484, 0],
+    [312, 0],
+    [217, 0],
+    [224, 0]
+  ]
+);
 const rows = live.servers[0].clientContexts!;
 assert.deepEqual(
   rows.map((row) => row.initialTokens),
-  [1327, 6, 995, 889]
+  [1328, 7, 995, 892]
 );
 assert.deepEqual(
   rows.map((row) => row.initialInstructionLength),
   [6191, 30, 4096, 4096]
 );
 assert.deepEqual(
-  rows.map((row) => row.initialTokens),
-  head.servers[0].clientContexts?.map((row) => row.initialTokens)
+  head.servers[0].clientContexts?.map((row) => row.initialTokens),
+  [1327, 6, 995, 889]
 );
 assert.equal(live.repeatedGuidance?.[0].estimatedSavings.claude, 14);
 assert.equal(head.repeatedGuidance?.[0].estimatedSavings.claude, 14);

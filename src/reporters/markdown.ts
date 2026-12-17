@@ -1,3 +1,4 @@
+import { tokenLabel, tokenKey, readCount } from "../tokens/metrics.js";
 import { profileLabels } from "../analysis/compare.js";
 import type { CheckResult } from "../check.js";
 import type { CostChange, TareDiffReport } from "../diff/diffTypes.js";
@@ -35,7 +36,7 @@ function changeTable(rows: CostChange[]) {
 }
 
 export function renderDiffMarkdown(report: TareDiffReport) {
-  const key = report.tokenizer === "openai" ? "openaiCl100k" : "claude";
+  const key = tokenKey(report.tokenizer);
   const t = report.summary.estimatedTokens;
   const changes = report.changes ?? [
     ...report.tools.added.map((r) => ({
@@ -43,30 +44,35 @@ export function renderDiffMarkdown(report: TareDiffReport) {
       tool: r.name,
       path: "added",
       base: 0,
-      head: r.estimatedTokens[key],
-      delta: r.estimatedTokens[key]
+      head: readCount(r.estimatedTokens, key),
+      delta: readCount(r.estimatedTokens, key)
     })),
     ...report.tools.removed.map((r) => ({
       server: r.server,
       tool: r.name,
       path: "removed",
-      base: r.estimatedTokens[key],
+      base: readCount(r.estimatedTokens, key),
       head: 0,
-      delta: -r.estimatedTokens[key]
+      delta: -readCount(r.estimatedTokens, key)
     })),
     ...report.tools.changed.map((r) => ({
       server: r.server,
       tool: r.name,
       path: "total",
-      base: r.estimatedTokens.base[key],
-      head: r.estimatedTokens.head[key],
-      delta: r.estimatedTokens.delta[key]
+      base: readCount(r.estimatedTokens.base, key),
+      head: readCount(r.estimatedTokens.head, key),
+      delta: readCount(r.estimatedTokens.delta, key)
     }))
   ];
   return [
-    `### tare-mcp · ${key === "claude" ? "Claude" : "OpenAI cl100k"} token estimates`,
+    `### tare-mcp · ${tokenLabel(report.tokenizer)} token estimates`,
     "",
-    `**${fmt(t.base[key])} → ${fmt(t.head[key])} (${signed(t.delta[key])})**`,
+    `**${fmt(readCount(t.base, key))} → ${fmt(readCount(t.head, key))} (${signed(readCount(t.delta, key))})**`,
+    ...(report.modelChange
+      ? [
+          `Provider tool cost (${safeLabel(report.modelChange.model)}, advisory) · ${fmt(report.modelChange.toolTokens.base)} → ${fmt(report.modelChange.toolTokens.head)} (${signed(report.modelChange.toolTokens.delta)})`
+        ]
+      : []),
     ...report.thresholds.map(
       (r) =>
         `- ${r.flag} · ${thresholdValue(r.actual)} / ${thresholdValue(r.allowed)} · ${r.exceeded ? "failed" : "passed"}`
@@ -79,7 +85,7 @@ export function renderDiffMarkdown(report: TareDiffReport) {
 
 export function renderCheck(report: CheckResult) {
   const lines = [
-    `### tare-mcp · ${report.tokenizer === "claude" ? "Claude" : "OpenAI cl100k"} token estimates`,
+    `### tare-mcp · ${tokenLabel(report.tokenizer)} token estimates`,
     "",
     "| Profile | Tools | Base | Current | PR change | vs standard | Budget | Remaining | Status |",
     "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |"
@@ -114,7 +120,7 @@ export function renderCheck(report: CheckResult) {
 }
 
 export function renderProfileBadge(report: CheckResult) {
-  const title = `tare-mcp · ${report.tokenizer === "claude" ? "Claude" : "OpenAI cl100k"} token budgets`;
+  const title = `tare-mcp · ${tokenLabel(report.tokenizer)} token budgets`;
   const rows = report.profiles.map((r, i) => {
     const color = r.reason ? "#655023" : r.budgetExceeded ? "#b42335" : "#08775d";
     const value = r.reason ? "incomplete" : `${fmt(r.tokens)} / ${fmt(r.budget)}`;

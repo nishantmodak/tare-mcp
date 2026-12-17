@@ -1,3 +1,4 @@
+import { tokenLabel } from "../tokens/metrics.js";
 import { profileLabels, type ProfileComparison } from "../analysis/compare.js";
 
 function signed(n: number) {
@@ -12,7 +13,7 @@ export function profileChange(row: ProfileComparison["profiles"][number]): strin
 
 export function renderComparison(report: ProfileComparison): string {
   const lines = [
-    `tare-mcp compare — ${report.tokenizer === "openai" ? "OpenAI cl100k" : "Claude"} token estimates`,
+    `tare-mcp compare — ${tokenLabel(report.tokenizer)} token estimates`,
     "",
     "Profile                  Tools     Tokens   Change from standard"
   ];
