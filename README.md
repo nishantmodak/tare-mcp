@@ -16,6 +16,12 @@ npx tare-mcp explain --strict
 
 Tare lists the tools and shows what each one costs. `--strict` checks only this project and fails if inspection is incomplete. The config can start server processes, so use `npx tare-mcp --no-exec` first in an unfamiliar project.
 
+**[Watch the 25-second Last9 demo](https://github.com/user-attachments/assets/35cff0a9-a3df-44bc-abaa-a2f6be603600)**
+
+On Last9 MCP Server v0.25.0, Tare estimated **88,573 catalog tokens** with the default settings and **1,849** with read-only Code Mode. That’s a 98% smaller catalog. [What a client loads at startup](#what-does-the-client-load) depends on how it discovers tools.
+
+<a href="https://github.com/user-attachments/assets/35cff0a9-a3df-44bc-abaa-a2f6be603600"><img src="https://raw.githubusercontent.com/nishantmodak/tare-mcp/d3ff887bc7278acd3d6c42e497b483d96c141e59/docs/last9-code-mode.png" width="288" alt="Watch Last9 switch from the default catalog to read-only Code Mode in 25 seconds"></a>
+
 ## Contents
 
 | Section | Jump to |
