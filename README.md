@@ -20,7 +20,7 @@ Tare lists the tools and shows what each one costs. `--strict` checks only this 
 <tr>
 <td width="228">
 
-<a href="https://github.com/user-attachments/assets/35cff0a9-a3df-44bc-abaa-a2f6be603600?raw=true"><img src="https://raw.githubusercontent.com/nishantmodak/tare-mcp/d3ff887bc7278acd3d6c42e497b483d96c141e59/docs/last9-code-mode.png" width="208" alt="Watch Last9 switch from the default catalog to read-only Code Mode in 25 seconds"></a>
+<span><a href="https://github.com/user-attachments/assets/35cff0a9-a3df-44bc-abaa-a2f6be603600"><img src="https://raw.githubusercontent.com/nishantmodak/tare-mcp/d3ff887bc7278acd3d6c42e497b483d96c141e59/docs/last9-code-mode.png" width="208" alt="Watch Last9 switch from the default catalog to read-only Code Mode in 25 seconds"></a></span>
 
 </td>
 <td>
