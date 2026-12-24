@@ -1,13 +1,11 @@
+import { type TokenTotals, type Tokenizer } from "../tokens/metrics.js";
 import type { Confidence, InspectionMode, ReportTransportKind } from "../inspectors/types.js";
 
 export class DiffInputError extends Error {}
 
-export type DiffTokenizer = "claude" | "openai";
+export type DiffTokenizer = Tokenizer;
 
-export type DiffTokenTotals = {
-  claude: number;
-  openaiCl100k: number;
-};
+export type DiffTokenTotals = TokenTotals;
 
 export type NumericDelta = {
   base: number;
@@ -97,6 +95,12 @@ export type CostChange = {
   delta: number;
 };
 export type TareDiffReport = {
+  modelChange?: {
+    provider: "openai" | "anthropic";
+    model: string;
+    method: "native-tools-v1";
+    toolTokens: NumericDelta;
+  };
   schemaVersion?: 1;
   tokenizer?: DiffTokenizer;
   changes?: CostChange[];

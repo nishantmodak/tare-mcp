@@ -46,12 +46,57 @@ describe("tare-mcp analyze CLI", () => {
     }
   }, 20000);
 
+  it("keeps the provider delta independent of CLI budgets and badges", async () => {
+    const home = await tempDir();
+    try {
+      await writeConfig(home.path, { live });
+      const mock = path.join(home.path, "mock.mjs");
+      await writeFile(
+        mock,
+        `globalThis.fetch = async (_url,init) => {
+        const body=JSON.parse(init.body);
+        if(body.model!=="demo-model") throw new Error("unexpected model");
+        return Response.json({input_tokens:body.tools?50005:5});
+      };`
+      );
+      const args = [
+        "--count-model",
+        "openai:demo-model",
+        "--tokenizer",
+        "o200k_base",
+        "--budget",
+        "40000",
+        "--strict",
+        "--json",
+        "--badge",
+        "badge.svg"
+      ];
+      const env = {
+        NODE_OPTIONS: "--import=" + mock,
+        OPENAI_API_KEY: "synthetic",
+        TARE_CLAUDE_TOKENIZER: "local",
+        TARE_DISABLE_OPENAI_TOKEN_API: "0"
+      };
+      const r = await runCli(args, home.path, env);
+      expect(r.code, r.stderr).toBe(0);
+      const report = JSON.parse(r.stdout);
+      expect(report.modelCount.toolTokens).toBe(50000);
+      expect(report.metadata.headroom).toBe(40000 - report.summary.estimatedTokens.openaiO200k);
+      expect(await readFile(path.join(home.path, "badge.svg"), "utf8")).toContain("OpenAI o200k");
+      expect(r.stdout).not.toContain("synthetic");
+    } finally {
+      await home.cleanup();
+    }
+  });
   it("rejects invalid client settings before launching servers", async () => {
     const home = await tempDir();
     try {
       const marker = path.join(home.path, "unexpected.pid");
       await writeConfig(home.path, { live: { ...live, env: { FAKE_MCP_PID_FILE: marker } } });
       for (const args of [
+        ["--count-model", "unknown:model"],
+        ["--count-model", "openai:model", "--no-exec"],
+        ["--count-model", "openai:model", "--claude-tokenizer", "api"],
         ["explain", "--client", "bad"],
         ["compare-clients", "--claude-limit", "0"],
         ["explain", "--claude-limit", "20"],

@@ -1,3 +1,4 @@
+import { type Tokenizer, tokenKey, readCount } from "../tokens/metrics.js";
 import {
   clientOptionsSchema,
   estimateClientContexts,
@@ -26,7 +27,7 @@ export type ProfileCache = Map<
 export type AnalyzeOptions = {
   clientOptions?: ClientOptions;
   explain?: boolean;
-  tokenizer?: "claude" | "openai";
+  tokenizer?: Tokenizer;
   configFiles: number;
   staticOnly: boolean;
   warnings?: string[];
@@ -37,7 +38,7 @@ function windowUsage(tokens: number, window: number): number {
   return Math.round((tokens / window) * 100);
 }
 
-function serverMetadata(server: InspectedServer): string {
+export function serverMetadata(server: InspectedServer): string {
   return stableStringify({
     server: server.name,
     transport: server.transport,
@@ -47,7 +48,7 @@ function serverMetadata(server: InspectedServer): string {
   });
 }
 
-function toolPayload(
+export function toolPayload(
   server: InspectedServer,
   tool: InspectedServer["toolDefinitions"][number]
 ): ToolContextPayload {
@@ -100,6 +101,7 @@ async function analyze(
   for (const server of inspectedServers) {
     const metadataEstimate = await tokenEstimator.count(serverMetadata(server));
     let serverClaude = metadataEstimate.claude.tokens;
+    let serverModern = metadataEstimate.openaiO200k.tokens;
     let serverOpenAi = metadataEstimate.openaiCl100k.tokens;
 
     const tools: TareReport["servers"][number]["tools"] = [];
@@ -115,6 +117,7 @@ async function analyze(
         const estimates = await tokenEstimator.count(text);
         const estimatedTokens = {
           claude: estimates.claude.tokens,
+          openaiO200k: estimates.openaiO200k.tokens,
           openaiCl100k: estimates.openaiCl100k.tokens
         };
         measurement = {
@@ -133,7 +136,7 @@ async function analyze(
             payload,
             text,
             measurement.breakdown.sections,
-            estimatedTokens.openaiCl100k
+            estimatedTokens
           );
           if (match) duplicates.push(match);
         }
@@ -141,6 +144,7 @@ async function analyze(
           cache.set(key, measurement);
       }
       serverClaude += measurement.estimatedTokens.claude;
+      serverModern += readCount(measurement.estimatedTokens, "openaiO200k");
       serverOpenAi += measurement.estimatedTokens.openaiCl100k;
 
       const analyzedTool = {
@@ -170,7 +174,15 @@ async function analyze(
     analyzedServers.push({
       name: server.name,
       sourceConfigPath: server.sourceConfigPath,
-      ...(clients ? { clientContexts: await estimateClientContexts(server, clients) } : {}),
+      ...(clients
+        ? {
+            clientContexts: await estimateClientContexts(
+              server,
+              clients,
+              tokenKey(options.tokenizer) === "openaiCl100k"
+            )
+          }
+        : {}),
       transport: server.transport,
       command: server.command,
       args: server.args,
@@ -178,6 +190,7 @@ async function analyze(
       toolCount: tools.length,
       estimatedTokens: {
         claude: serverClaude,
+        openaiO200k: serverModern,
         openaiCl100k: serverOpenAi
       },
       inspectionMode: server.inspectionMode,
@@ -191,6 +204,10 @@ async function analyze(
 
   const totalClaude = analyzedServers.reduce(
     (sum, server) => sum + server.estimatedTokens.claude,
+    0
+  );
+  const modern = analyzedServers.reduce(
+    (sum, s) => sum + readCount(s.estimatedTokens, "openaiO200k"),
     0
   );
   const totalOpenAi = analyzedServers.reduce(
@@ -208,19 +225,23 @@ async function analyze(
       tools: analyzedServers.reduce((sum, server) => sum + server.toolCount, 0),
       estimatedTokens: {
         claude: totalClaude,
+        openaiO200k: modern,
         openaiCl100k: totalOpenAi
       },
       contextWindows: {
         "64000": {
           claude: windowUsage(totalClaude, 64000),
+          openaiO200k: windowUsage(modern, 64000),
           openaiCl100k: windowUsage(totalOpenAi, 64000)
         },
         "128000": {
           claude: windowUsage(totalClaude, 128000),
+          openaiO200k: windowUsage(modern, 128000),
           openaiCl100k: windowUsage(totalOpenAi, 128000)
         },
         "200000": {
           claude: windowUsage(totalClaude, 200000),
+          openaiO200k: windowUsage(modern, 200000),
           openaiCl100k: windowUsage(totalOpenAi, 200000)
         }
       },
@@ -245,9 +266,9 @@ async function analyze(
   report.overlapClusters = new OverlapDetector().detect(liveToolsForOverlap);
   report.recommendations = buildRecommendations(report);
   if (options.explain) {
-    const key = options.tokenizer === "openai" ? "openaiCl100k" : "claude";
+    const key = tokenKey(options.tokenizer);
     report.repeatedGuidance = duplicates.sort(
-      (a, b) => b.estimatedSavings[key] - a.estimatedSavings[key]
+      (a, b) => readCount(b.estimatedSavings, key) - readCount(a.estimatedSavings, key)
     );
     report.optimizations = rankOptimizations(report, options.tokenizer);
     report.metadata.optimizationTokenizer = options.tokenizer ?? "claude";

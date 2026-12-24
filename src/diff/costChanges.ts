@@ -1,3 +1,4 @@
+import { tokenKey, readCount } from "../tokens/metrics.js";
 import { DiffInputError } from "./diffTypes.js";
 import type { TareReport } from "../analysis/types.js";
 import type { CostChange, DiffTokenizer } from "./diffTypes.js";
@@ -6,7 +7,11 @@ type Tool = TareReport["servers"][number]["tools"][number];
 type Key = keyof Tool["estimatedTokens"];
 
 export function compatibleCounts(a: TareReport, b: TareReport, tokenizer: DiffTokenizer) {
-  const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
+  const key = tokenKey(tokenizer);
+  if (key === "openaiO200k")
+    return (
+      a.provenance?.openaiO200k === "o200k_base-v1" && b.provenance?.openaiO200k === "o200k_base-v1"
+    );
   return !a.provenance || !b.provenance || a.provenance[key] === b.provenance[key];
 }
 
@@ -17,12 +22,15 @@ function sections(tool: Tool, key: Key, leaves: boolean) {
     : Object.entries(detail.fields).map(([field, estimatedTokens]) => ({
         path: "/" + field,
         localWeight: undefined,
+        localWeightO200k: undefined,
         estimatedTokens
       }));
   const costs = new Map<string, { value: number; localWeight?: number }>();
   let sum = 0;
-  for (const { path, estimatedTokens, localWeight } of rows) {
-    const value = estimatedTokens[key];
+  for (const row of rows) {
+    const { path, estimatedTokens } = row;
+    const localWeight = key === "openaiO200k" ? row.localWeightO200k : row.localWeight;
+    const value = readCount(estimatedTokens, key);
     if (!Number.isSafeInteger(value) || value < 0 || costs.has(path) || !path.startsWith("/"))
       throw new DiffInputError("Invalid field attribution.");
     costs.set(path, { value, localWeight });
@@ -40,7 +48,7 @@ export function costChanges(
   tokenizer: DiffTokenizer,
   explain: boolean
 ) {
-  const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
+  const key = tokenKey(tokenizer);
   const rows: CostChange[] = [];
   const servers = (report: TareReport) => new Map(report.servers.map((s) => [s.name, s]));
   const before = servers(base),
@@ -55,7 +63,10 @@ export function costChanges(
       if (head !== base) rows.push({ server, tool, path, base, head, delta: head - base });
     }
     const overhead = (s: typeof left) =>
-      s ? s.estimatedTokens[key] - s.tools.reduce((n, t) => n + t.estimatedTokens[key], 0) : 0;
+      s
+        ? readCount(s.estimatedTokens, key) -
+          s.tools.reduce((n, t) => n + readCount(t.estimatedTokens, key), 0)
+        : 0;
     add("", "/serverMetadata", overhead(left), overhead(right));
     for (const name of new Set([...a.keys(), ...b.keys()])) {
       const x = a.get(name),
@@ -64,8 +75,8 @@ export function costChanges(
         add(
           name,
           !x ? "added" : !y ? "removed" : "total",
-          x?.estimatedTokens[key],
-          y?.estimatedTokens[key]
+          x ? readCount(x.estimatedTokens, key) : 0,
+          y ? readCount(y.estimatedTokens, key) : 0
         );
         continue;
       }

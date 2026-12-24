@@ -1,8 +1,23 @@
 import type { TareReport } from "../analysis/types.js";
 import { displayText } from "./displayText.js";
 
+export function modelLines(report: TareReport) {
+  const c = report.modelCount;
+  if (!c) return [];
+  return [
+    "",
+    `Provider count · ${c.provider} / ${c.model} · ${c.tools} direct tools`,
+    `  ${c.inputTokens} input tokens with tools − ${c.baselineTokens} without = ${c.toolTokens} additional tokens.`,
+    ...(c.outputSchemas ? [`  ${c.outputSchemas} output schemas assume JSON string results.`] : []),
+    ...(c.omittedOutputSchemas
+      ? [`  MCP output schemas omitted from Anthropic tool definitions: ${c.omittedOutputSchemas}.`]
+      : []),
+    "  Includes tool framing. Catalog budgets remain separate."
+  ];
+}
+
 export function contextLines(report: TareReport): string[] {
-  const lines: string[] = [];
+  const lines: string[] = modelLines(report);
   for (const server of report.servers) {
     if (!server.clientContexts?.length) continue;
     lines.push("", `Client estimates for ${server.name} (instructions and tool definitions only)`);
@@ -49,6 +64,14 @@ export function contextLines(report: TareReport): string[] {
             `    ${tool.name} search matches only the first ${row.searchMatchLimit} ${row.unit}.`
           );
       }
+      if (row.initialNamespaceTokens)
+        lines.push(
+          `    Includes ~${row.initialNamespaceTokens} token${row.initialNamespaceTokens === 1 ? "" : "s"} for the namespace name.`
+        );
+      if (row.initialToolNameTokens)
+        lines.push(
+          `    Includes ~${row.initialToolNameTokens} token${row.initialToolNameTokens === 1 ? "" : "s"} for tool names.`
+        );
       if (row.loading === "deferred" && row.tools.length) {
         const largest = row.tools.reduce((a, b) =>
           a.definitionTokens >= b.definitionTokens ? a : b
@@ -64,10 +87,16 @@ export function contextLines(report: TareReport): string[] {
 
 export function renderClientComparison(report: TareReport): string {
   const rows = contextLines(report);
+  const { openaiO200k, openaiCl100k, claude } = report.summary.estimatedTokens;
+  const legacy =
+    openaiO200k === undefined ||
+    report.servers.some((s) =>
+      s.clientContexts?.some((c) => c.client === "codex" && c.counter === "cl100k")
+    );
   return (
     [
       "tare-mcp compare-clients",
-      `Catalog ~${report.summary.estimatedTokens.claude.toLocaleString("en-US")} Claude tokens · ~${report.summary.estimatedTokens.openaiCl100k.toLocaleString("en-US")} cl100k tokens`,
+      `Catalog · ${legacy ? openaiCl100k : openaiO200k} ${legacy ? "cl100k" : "o200k"} tokens · ~${claude.toLocaleString("en-US")} Claude estimate (${report.provenance?.claude ?? "unknown counter"})`,
       "Estimates exclude client framing. Actual task usage requires a trace.",
       ...report.warnings.map((w) => `Warning: ${w}`),
       ...(rows.length ? rows : ["No servers to compare."])

@@ -1,3 +1,4 @@
+import { type Tokenizer, tokenKey, readCount } from "../tokens/metrics.js";
 import type { TareReport } from "./types.js";
 
 export function buildRecommendations(
@@ -81,9 +82,9 @@ function advice(path: string): string | undefined {
 // Rank one actionable section per tool. These are current costs, not predicted savings.
 export function rankOptimizations(
   report: TareReport,
-  tokenizer: "claude" | "openai" = "claude"
+  tokenizer: Tokenizer = "claude"
 ): Optimization[] {
-  const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
+  const key = tokenKey(tokenizer);
   const ranked: Optimization[] = [];
   for (const server of report.servers) {
     for (const tool of server.tools) {
@@ -93,9 +94,9 @@ export function rankOptimizations(
         { path: "/description", estimatedTokens: fields.description },
         { path: "/metadata", estimatedTokens: fields.metadata },
         ...schemaContributors
-      ].sort((a, b) => b.estimatedTokens[key] - a.estimatedTokens[key]);
+      ].sort((a, b) => readCount(b.estimatedTokens, key) - readCount(a.estimatedTokens, key));
       for (const section of candidates) {
-        if (section.estimatedTokens[key] < 32) break;
+        if (readCount(section.estimatedTokens, key) < 32) break;
         const message = advice(section.path);
         if (message) {
           ranked.push({ server: server.name, tool: tool.name, ...section, message });
@@ -104,5 +105,7 @@ export function rankOptimizations(
       }
     }
   }
-  return ranked.sort((a, b) => b.estimatedTokens[key] - a.estimatedTokens[key]);
+  return ranked.sort(
+    (a, b) => readCount(b.estimatedTokens, key) - readCount(a.estimatedTokens, key)
+  );
 }

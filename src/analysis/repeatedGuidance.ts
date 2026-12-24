@@ -1,14 +1,18 @@
+import { type TokenTotals } from "../tokens/metrics.js";
 import { z } from "zod";
 import type { ToolContextPayload } from "../inspectors/types.js";
 import type { ToolBreakdown } from "./explain.js";
+import { OpenAIO200kCounter } from "../tokens/openaiO200kCounter.js";
 import { OpenAICl100kCounter } from "../tokens/openaiCl100kCounter.js";
 import { stableStringify } from "../utils/stableJson.js";
 
+const modern = new OpenAIO200kCounter();
 const local = new OpenAICl100kCounter();
 const tokens = z.number().int().nonnegative();
-const totals = z.object({ claude: tokens, openaiCl100k: tokens });
+const totals = z.object({ claude: tokens, openaiCl100k: tokens, openaiO200k: tokens.optional() });
 export const repeatedGuidanceSchema = z.object({
   counter: z.literal("local-cl100k-1.1-v1"),
+  openaiO200kCounter: z.literal("o200k_base-v1").optional(),
   server: z.string(),
   tool: z.string(),
   matches: z.array(
@@ -62,7 +66,7 @@ export async function repeatedGuidance(
   payload: ToolContextPayload,
   serialized: string,
   sections: ToolBreakdown["sections"],
-  originalCl100k: number
+  original: Required<TokenTotals>
 ): Promise<RepeatedGuidance | undefined> {
   const { server, tool } = payload;
   if (!tool.description || typeof tool.description !== "string") return;
@@ -113,12 +117,19 @@ export async function repeatedGuidance(
     else delete target.description;
   }
   if (!copy || !matches.length) return;
-  const edited = await local.count(stableStringify(copy));
-  if (edited.warning || edited.tokens >= originalCl100k) return;
-  const before = estimate(originalCl100k),
-    after = estimate(edited.tokens);
+  const text = stableStringify(copy);
+  const [edited, updated] = await Promise.all([local.count(text), modern.count(text)]);
+  if (
+    edited.warning ||
+    edited.tokens >= original.openaiCl100k ||
+    updated.tokens > original.openaiO200k
+  )
+    return;
+  const before = { ...estimate(original.openaiCl100k), openaiO200k: original.openaiO200k },
+    after = { ...estimate(edited.tokens), openaiO200k: updated.tokens };
   return {
     counter: "local-cl100k-1.1-v1",
+    openaiO200kCounter: "o200k_base-v1",
     server,
     tool: tool.name,
     matches,
@@ -126,6 +137,7 @@ export async function repeatedGuidance(
     after,
     estimatedSavings: {
       claude: before.claude - after.claude,
+      openaiO200k: before.openaiO200k - after.openaiO200k,
       openaiCl100k: before.openaiCl100k - after.openaiCl100k
     }
   };

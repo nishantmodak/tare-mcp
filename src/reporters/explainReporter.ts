@@ -1,3 +1,4 @@
+import { tokenLabel, tokenKey, readCount } from "../tokens/metrics.js";
 import { contextLines } from "./clientReporter.js";
 import type { ToolBreakdown } from "../analysis/explain.js";
 import type { TareReport } from "../analysis/types.js";
@@ -24,14 +25,14 @@ export function renderExplanation(
   tokenizer: BudgetTokenizer,
   options: ExplainOptions
 ): string {
-  const key = tokenizer === "openai" ? "openaiCl100k" : "claude";
-  const label = tokenizer === "openai" ? "OpenAI cl100k" : "Claude";
-  const total = report.summary.estimatedTokens[key];
+  const key = tokenKey(tokenizer);
+  const label = tokenLabel(tokenizer);
+  const total = readCount(report.summary.estimatedTokens, key);
   const tools = report.servers.flatMap((server) =>
     server.tools.map((tool) => ({
       name: `${server.name}.${tool.name}`,
       id: JSON.stringify([server.name, tool.name]),
-      tokens: tool.estimatedTokens[key],
+      tokens: readCount(tool.estimatedTokens, key),
       breakdown: tool.breakdown
     }))
   );
@@ -41,6 +42,10 @@ export function renderExplanation(
     "",
     `~${format(total)} total = ${format(toolTokens)} in tool definitions + ${format(total - toolTokens)} in server metadata`
   ];
+  if (key === "claude")
+    lines.push(
+      `Catalog counter: ${report.provenance?.claude ?? "unknown"}${report.provenance?.claude?.startsWith("local") ? " (heuristic)" : ""}`
+    );
   lines.push(...contextLines(report));
   for (const warning of report.warnings) lines.push(`Warning: ${warning}`);
   if (report.summary.insufficientServers) {
@@ -70,9 +75,11 @@ export function renderExplanation(
     if (!breakdown) continue;
     lines.push("", `${name}  ~${format(tokens)} tokens`);
     const fields = Object.keys(labels) as Array<keyof ToolBreakdown["fields"]>;
-    fields.sort((a, b) => breakdown.fields[b][key] - breakdown.fields[a][key]);
+    fields.sort(
+      (a, b) => readCount(breakdown.fields[b], key) - readCount(breakdown.fields[a], key)
+    );
     for (const field of fields) {
-      const count = breakdown.fields[field][key];
+      const count = readCount(breakdown.fields[field], key);
       if (!count) continue;
       const percent = Math.round((100 * count) / tokens);
       lines.push(
@@ -80,12 +87,14 @@ export function renderExplanation(
       );
     }
     const contributors = breakdown.schemaContributors
-      .filter((section) => section.estimatedTokens[key] > 0)
-      .sort((a, b) => b.estimatedTokens[key] - a.estimatedTokens[key]);
+      .filter((section) => readCount(section.estimatedTokens, key) > 0)
+      .sort((a, b) => readCount(b.estimatedTokens, key) - readCount(a.estimatedTokens, key));
     if (contributors.length) {
       lines.push("  Largest schema sections (included above)");
       for (const section of contributors) {
-        lines.push(`    ${format(section.estimatedTokens[key]).padStart(6)}  ${section.path}`);
+        lines.push(
+          `    ${format(readCount(section.estimatedTokens, key)).padStart(6)}  ${section.path}`
+        );
       }
     }
   }
@@ -112,7 +121,7 @@ export function renderExplanation(
     }
     for (const item of displayed) {
       lines.push(
-        `  ${item.server}.${item.tool}  ${format(item.before[key])} → ${format(item.after[key])} (~${item.estimatedSavings[key]} fewer tokens)`
+        `  ${item.server}.${item.tool}  ${format(readCount(item.before, key))} → ${format(readCount(item.after, key))} (~${readCount(item.estimatedSavings, key)} fewer tokens)`
       );
       if (clipped.has(JSON.stringify([item.server, item.tool]))) {
         lines.push(
@@ -128,7 +137,7 @@ export function renderExplanation(
       if (item.matches.length > 3)
         lines.push(`    ${item.matches.length - 3} more matches in --json.`);
     }
-    const savings = duplicates.reduce((sum, d) => sum + d.estimatedSavings[key], 0);
+    const savings = duplicates.reduce((sum, d) => sum + readCount(d.estimatedSavings, key), 0);
     lines.push(
       duplicates.length === 1
         ? "  Check that tool selection and arguments still work."
@@ -141,7 +150,7 @@ export function renderExplanation(
     lines.push("", "Where to trim first (current costs, savings depend on the edit)");
     for (const item of suggestions) {
       lines.push(
-        `  ${item.server}.${item.tool} ${item.path}  ~${format(item.estimatedTokens[key])} tokens`,
+        `  ${item.server}.${item.tool} ${item.path}  ~${format(readCount(item.estimatedTokens, key))} tokens`,
         `    ${item.message}`
       );
     }

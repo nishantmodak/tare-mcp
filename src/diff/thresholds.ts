@@ -1,3 +1,4 @@
+import { tokenizerValue } from "../tokens/metrics.js";
 import { DiffInputError } from "./diffTypes.js";
 import type { DiffThresholdOptions, TareDiffReport, ThresholdResult } from "./diffTypes.js";
 
@@ -25,16 +26,12 @@ export function evaluateGrowthThresholds(
     flag: "--max-token-increase",
     tokenizer: options.tokenizer,
     allowed: options.maxTokenIncrease,
-    actual:
-      options.tokenizer === "openai"
-        ? summary.estimatedTokens.delta.openaiCl100k
-        : summary.estimatedTokens.delta.claude
+    actual: tokenizerValue(summary.estimatedTokens.delta, options.tokenizer)
   });
 
   if (options.maxTokenIncreasePercent !== undefined) {
-    const key = options.tokenizer === "openai" ? "openaiCl100k" : "claude";
-    const before = summary.estimatedTokens.base[key];
-    const delta = summary.estimatedTokens.delta[key];
+    const before = tokenizerValue(summary.estimatedTokens.base, options.tokenizer);
+    const delta = tokenizerValue(summary.estimatedTokens.delta, options.tokenizer);
     if (before === 0 && delta > 0)
       throw new DiffInputError("Percentage growth requires a positive baseline.");
     addThreshold(results, {

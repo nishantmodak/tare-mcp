@@ -9,7 +9,9 @@
       "type": "string",
       "enum": [
         "claude",
-        "openai"
+        "openai",
+        "cl100k_base",
+        "o200k_base"
       ]
     },
     "budget": {

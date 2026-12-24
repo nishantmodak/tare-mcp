@@ -1,3 +1,5 @@
+import { tokenizers, tokenizerValue } from "../tokens/metrics.js";
+import { countModelTools, validateProvider } from "../tokens/provider.js";
 import { analyzeServers } from "../analysis/analyze.js";
 import type { TareReport } from "../analysis/types.js";
 import { normalizeSdkTool } from "../inspectors/mcpTools.js";
@@ -42,6 +44,7 @@ export async function measureTools(
       onWarning: (warning) => tokenWarnings.push(warning)
     }),
     {
+      tokenizer: normalizedOptions.tokenizer,
       explain: normalizedOptions.explain,
       clientOptions: normalizedOptions.clientOptions,
       configFiles: 0,
@@ -51,13 +54,16 @@ export async function measureTools(
   );
 
   report.warnings.push(...tokenWarnings);
+  if (normalizedOptions.countModel)
+    report.modelCount = await countModelTools(tools, normalizedOptions.countModel);
+  const selected = normalizedOptions.tokenizer ?? "claude";
+  const actual = tokenizerValue(report.summary.estimatedTokens, selected);
 
   if (normalizedOptions.budget !== undefined) {
     report.metadata.budgetTokens = normalizedOptions.budget;
-    report.metadata.headroom = normalizedOptions.budget - report.summary.estimatedTokens.claude;
-    report.metadata.budgetTokenizer = "claude";
-    report.metadata.budgetExceeded =
-      report.summary.estimatedTokens.claude > normalizedOptions.budget;
+    report.metadata.headroom = normalizedOptions.budget - actual;
+    report.metadata.budgetTokenizer = selected;
+    report.metadata.budgetExceeded = actual > normalizedOptions.budget;
   }
 
   return report;
@@ -134,6 +140,13 @@ function validateOptions(options: MeasureToolsOptions): MeasureToolsOptions {
     throw new TypeError("measureTools expected options to be an object when provided.");
   }
 
+  if (options.tokenizer !== undefined && !tokenizers.includes(options.tokenizer))
+    throw new TypeError("Invalid tokenizer.");
+  if (options.countModel !== undefined) {
+    if (options.claudeTokenizerMode === "api")
+      throw new Error("Choose either countModel or legacy Claude API counting.");
+    validateProvider(options.countModel);
+  }
   if (options.explain !== undefined && typeof options.explain !== "boolean") {
     throw new TypeError("measureTools expected options.explain to be a boolean when provided.");
   }

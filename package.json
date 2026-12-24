@@ -1,6 +1,6 @@
 {
   "name": "tare-mcp",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Local-first CLI for analyzing MCP context weight and tool ambiguity.",
   "license": "MIT",
   "type": "module",
@@ -42,6 +42,7 @@
     "build": "tsup",
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
+    "test:package": "bash scripts/compatibility/run.sh",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write src",
@@ -58,7 +59,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "commander": "^15.1.0",
     "fast-glob": "^3.3.3",
-    "gpt-tokenizer": "^4.1.2",
+    "gpt-tokenizer": "4.1.2",
     "picocolors": "^1.1.1",
     "zod": "^4.6.7"
   },

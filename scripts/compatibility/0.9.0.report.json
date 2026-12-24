@@ -1,0 +1,336 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "claude": "local-cl100k-1.1-v1",
+    "openaiCl100k": "cl100k_base-v1"
+  },
+  "version": "0.9.0",
+  "generatedAt": "2000-01-01T00:00:00.000Z",
+  "summary": {
+    "configFiles": 1,
+    "servers": 1,
+    "tools": 1,
+    "estimatedTokens": {
+      "claude": 169,
+      "openaiCl100k": 153
+    },
+    "contextWindows": {
+      "64000": {
+        "claude": 0,
+        "openaiCl100k": 0
+      },
+      "128000": {
+        "claude": 0,
+        "openaiCl100k": 0
+      },
+      "200000": {
+        "claude": 0,
+        "openaiCl100k": 0
+      }
+    },
+    "insufficientServers": 0
+  },
+  "servers": [
+    {
+      "name": "issues",
+      "sourceConfigPath": ".mcp.json",
+      "clientContexts": [
+        {
+          "client": "codex",
+          "version": "0.177.4",
+          "loading": "direct",
+          "unit": "Unicode scalars",
+          "counter": "cl100k",
+          "instructions": "present",
+          "instructionLength": 6191,
+          "initialInstructionLength": 6191,
+          "previewEllipsis": false,
+          "instructionLimit": null,
+          "descriptionLimit": null,
+          "searchMatchLimit": null,
+          "initialTokens": 1327,
+          "initialInstructionTokens": 1219,
+          "matchedInstructionTokens": null,
+          "tools": [
+            {
+              "name": "search_issues",
+              "descriptionLength": 122,
+              "descriptionVisible": 122,
+              "definitionTokens": 108
+            }
+          ]
+        },
+        {
+          "client": "codex",
+          "version": "0.177.4",
+          "loading": "deferred",
+          "unit": "Unicode scalars",
+          "counter": "cl100k",
+          "instructions": "present",
+          "instructionLength": 6191,
+          "initialInstructionLength": 30,
+          "previewEllipsis": false,
+          "instructionLimit": 250,
+          "descriptionLimit": null,
+          "searchMatchLimit": null,
+          "initialTokens": 6,
+          "initialInstructionTokens": 6,
+          "matchedInstructionTokens": 1219,
+          "tools": [
+            {
+              "name": "search_issues",
+              "descriptionLength": 122,
+              "descriptionVisible": 122,
+              "definitionTokens": 108
+            }
+          ]
+        },
+        {
+          "client": "claude-code",
+          "version": "2.1.296",
+          "loading": "direct",
+          "unit": "UTF-16 units",
+          "counter": "cl100k × 1.1",
+          "instructions": "present",
+          "instructionLength": 6191,
+          "initialInstructionLength": 4096,
+          "previewEllipsis": false,
+          "instructionLimit": 4096,
+          "descriptionLimit": 4096,
+          "searchMatchLimit": null,
+          "initialTokens": 995,
+          "initialInstructionTokens": 889,
+          "matchedInstructionTokens": null,
+          "tools": [
+            {
+              "name": "search_issues",
+              "descriptionLength": 122,
+              "descriptionVisible": 122,
+              "definitionTokens": 106
+            }
+          ]
+        },
+        {
+          "client": "claude-code",
+          "version": "2.1.296",
+          "loading": "deferred",
+          "unit": "UTF-16 units",
+          "counter": "cl100k × 1.1",
+          "instructions": "present",
+          "instructionLength": 6191,
+          "initialInstructionLength": 4096,
+          "previewEllipsis": false,
+          "instructionLimit": 4096,
+          "descriptionLimit": 16384,
+          "searchMatchLimit": 4096,
+          "initialTokens": 889,
+          "initialInstructionTokens": 889,
+          "matchedInstructionTokens": null,
+          "tools": [
+            {
+              "name": "search_issues",
+              "descriptionLength": 122,
+              "descriptionVisible": 122,
+              "definitionTokens": 106
+            }
+          ]
+        }
+      ],
+      "transport": "stdio",
+      "command": "node",
+      "args": [
+        "./server.mjs"
+      ],
+      "toolCount": 1,
+      "estimatedTokens": {
+        "claude": 169,
+        "openaiCl100k": 153
+      },
+      "inspectionMode": "live",
+      "confidence": "high",
+      "warnings": [],
+      "tools": [
+        {
+          "name": "search_issues",
+          "description": "Search issues by repository, label and creation date. Use the cursor from the previous response to retrieve the next page.",
+          "hasInputSchema": true,
+          "estimatedTokens": {
+            "claude": 129,
+            "openaiCl100k": 117
+          },
+          "breakdown": {
+            "fields": {
+              "description": {
+                "claude": 31,
+                "openaiCl100k": 28
+              },
+              "inputSchema": {
+                "claude": 64,
+                "openaiCl100k": 58
+              },
+              "outputSchema": {
+                "claude": 0,
+                "openaiCl100k": 0
+              },
+              "annotations": {
+                "claude": 0,
+                "openaiCl100k": 0
+              },
+              "metadata": {
+                "claude": 0,
+                "openaiCl100k": 0
+              },
+              "overhead": {
+                "claude": 34,
+                "openaiCl100k": 31
+              }
+            },
+            "sections": [
+              {
+                "path": "/description",
+                "estimatedTokens": {
+                  "claude": 31,
+                  "openaiCl100k": 28
+                },
+                "localWeight": 28
+              },
+              {
+                "path": "/inputSchema/properties/cursor/description",
+                "estimatedTokens": {
+                  "claude": 41,
+                  "openaiCl100k": 37
+                },
+                "localWeight": 22
+              },
+              {
+                "path": "/inputSchema/properties/cursor/type",
+                "estimatedTokens": {
+                  "claude": 13,
+                  "openaiCl100k": 12
+                },
+                "localWeight": 7
+              },
+              {
+                "path": "/inputSchema/type",
+                "estimatedTokens": {
+                  "claude": 10,
+                  "openaiCl100k": 9
+                },
+                "localWeight": 7
+              },
+              {
+                "path": "/outputSchema",
+                "estimatedTokens": {
+                  "claude": 0,
+                  "openaiCl100k": 0
+                },
+                "localWeight": 0
+              },
+              {
+                "path": "/annotations",
+                "estimatedTokens": {
+                  "claude": 0,
+                  "openaiCl100k": 0
+                },
+                "localWeight": 0
+              },
+              {
+                "path": "/metadata",
+                "estimatedTokens": {
+                  "claude": 0,
+                  "openaiCl100k": 0
+                },
+                "localWeight": 0
+              },
+              {
+                "path": "/overhead",
+                "estimatedTokens": {
+                  "claude": 34,
+                  "openaiCl100k": 31
+                },
+                "localWeight": 31
+              }
+            ],
+            "schemaContributors": [
+              {
+                "path": "/inputSchema/properties/cursor",
+                "estimatedTokens": {
+                  "claude": 54,
+                  "openaiCl100k": 49
+                }
+              },
+              {
+                "path": "/inputSchema/type",
+                "estimatedTokens": {
+                  "claude": 10,
+                  "openaiCl100k": 9
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "overlapClusters": [],
+  "recommendations": [
+    {
+      "type": "hygiene",
+      "message": "Disable rarely used write/admin tools."
+    },
+    {
+      "type": "budget",
+      "message": "Use `tare-mcp --budget 40000` to enforce a context budget."
+    },
+    {
+      "type": "ci",
+      "message": "Use `tare-mcp --json` to track this in CI."
+    }
+  ],
+  "warnings": [],
+  "metadata": {
+    "staticOnly": false,
+    "inspectionMode": "live default",
+    "optimizationTokenizer": "claude",
+    "strictFailures": []
+  },
+  "repeatedGuidance": [
+    {
+      "counter": "local-cl100k-1.1-v1",
+      "server": "issues",
+      "tool": "search_issues",
+      "matches": [
+        {
+          "toolPath": "/description",
+          "parameterPath": "/inputSchema/properties/cursor/description",
+          "toolPassage": "Use the cursor from the previous response to retrieve the next page.",
+          "parameterPassage": "Use the cursor from the previous response to retrieve the next page."
+        }
+      ],
+      "before": {
+        "claude": 129,
+        "openaiCl100k": 117
+      },
+      "after": {
+        "claude": 115,
+        "openaiCl100k": 104
+      },
+      "estimatedSavings": {
+        "claude": 14,
+        "openaiCl100k": 13
+      }
+    }
+  ],
+  "optimizations": [
+    {
+      "server": "issues",
+      "tool": "search_issues",
+      "path": "/inputSchema/properties/cursor",
+      "estimatedTokens": {
+        "claude": 54,
+        "openaiCl100k": 49
+      },
+      "message": "Check this field for repeated constraints or verbose descriptions."
+    }
+  ]
+}

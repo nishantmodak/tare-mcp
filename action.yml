@@ -37,7 +37,7 @@ inputs:
   budget:
     description: Maximum estimated tokens per profile or inspection. Required for a badge.
   tokenizer:
-    description: Tokenizer for the budget and regression check (claude or openai).
+    description: Budget and regression metric. Use claude, o200k_base or cl100k_base. The openai alias retains cl100k_base.
     default: ""
   timeout:
     description: Live inspection timeout per server in milliseconds.
@@ -95,6 +95,7 @@ runs:
         TARE_INPUT_CODE_MODE_READ_ONLY: ${{ inputs.code-mode-read-only }}
         TARE_INPUT_EXPLAIN: ${{ inputs.explain }}
         TARE_INPUT_BUDGET: ${{ inputs.budget }}
+        TARE_CLAUDE_TOKENIZER: local
         TARE_INPUT_TOKENIZER: ${{ inputs.tokenizer }}
         TARE_INPUT_TIMEOUT_MS: ${{ inputs.timeout }}
         TARE_INPUT_BADGE: ${{ inputs.badge }}

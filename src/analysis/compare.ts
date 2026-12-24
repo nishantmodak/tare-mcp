@@ -1,3 +1,4 @@
+import { type Tokenizer, tokenizers, tokenKey, readCount } from "../tokens/metrics.js";
 import { compatibleCounts } from "../diff/costChanges.js";
 import { inspectionFailures } from "./inspectionFailures.js";
 import type { TareReport } from "./types.js";
@@ -13,7 +14,7 @@ export type Profile = keyof typeof profileLabels;
 export const profiles = Object.keys(profileLabels) as Profile[];
 export type ProfileInputs<T> = { standard: T } & Partial<Record<Profile, T>>;
 export type CompareOptions = {
-  tokenizer?: "claude" | "openai";
+  tokenizer?: Tokenizer;
   budget?: number;
   strict?: boolean;
   budgets?: Partial<Record<Profile, number>>;
@@ -34,7 +35,7 @@ export function evaluateProfiles(inputs: ProfileInputs<TareReport>, options: Com
   if (!inputs.standard) {
     throw new Error("Compare requires a standard profile and at least one variant.");
   }
-  if (tokenizer !== "claude" && tokenizer !== "openai") throw new Error("Invalid tokenizer.");
+  if (!tokenizers.includes(tokenizer)) throw new Error("Invalid tokenizer.");
   if (budget !== undefined && (!Number.isSafeInteger(budget) || budget < 0)) {
     throw new Error("Invalid budget.");
   }
@@ -42,10 +43,10 @@ export function evaluateProfiles(inputs: ProfileInputs<TareReport>, options: Com
     if (!requested.includes(profile as Profile) || !Number.isSafeInteger(limit) || limit < 0)
       throw new Error("Invalid profile budget.");
   }
-  const key = tokenizer === "claude" ? "claude" : "openaiCl100k";
+  const key = tokenKey(tokenizer);
   const validation = { strict, requireEveryServer: true };
   const baselineReason = inspectionFailures(inputs.standard, validation)[0];
-  const baseline = baselineReason ? null : inputs.standard.summary.estimatedTokens[key];
+  const baseline = baselineReason ? null : readCount(inputs.standard.summary.estimatedTokens, key);
   const baselineServers = new Map(inputs.standard.servers.map((s) => [s.name, s.transport]));
   const rows = requested.map((profile) => {
     const report = inputs[profile]!;
@@ -63,7 +64,7 @@ export function evaluateProfiles(inputs: ProfileInputs<TareReport>, options: Com
       (baseline !== null && !sameServers
         ? "Server names or transports differ from standard"
         : null);
-    const tokens = reason ? null : report.summary.estimatedTokens[key];
+    const tokens = reason ? null : readCount(report.summary.estimatedTokens, key);
     const delta = tokens === null || baseline === null ? null : tokens - baseline;
     return {
       profile,
